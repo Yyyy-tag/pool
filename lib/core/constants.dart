@@ -28,16 +28,22 @@ class JwxtConstants {
   static const String githubLatestReleaseApiUrl =
       'https://api.github.com/repos/Yyyy-tag/pool/releases/latest';
 
-  /// Optional Cloudflare Worker base URL (e.g. `https://api.yourdomain.com`).
-  /// Inject at build time via `--dart-define=SHUICHI_API_BASE=...` or set directly
-  /// after deploying `worker/`. When empty, update checks fall back cleanly to
-  /// GitHub Releases API and feedback opens GitHub Issues.
-  static const String cloudApiBaseUrl = String.fromEnvironment(
+  /// Default deployed Cloudflare Worker base URL.
+  /// Can be overridden at build time via `--dart-define=SHUICHI_API_BASE=https://api.yourdomain.com`
+  /// (recommended once a custom domain is bound in Cloudflare DNS for reliable Mainland China access).
+  static const String defaultCloudApiBaseUrl =
+      'https://pool.m19556511036.workers.dev';
+
+  static const String _envCloudApiBaseUrl = String.fromEnvironment(
     'SHUICHI_API_BASE',
     defaultValue: '',
   );
 
-  static bool get hasCloudApi => cloudApiBaseUrl.trim().isNotEmpty;
+  static String get cloudApiBaseUrl => _envCloudApiBaseUrl.trim().isNotEmpty
+      ? _envCloudApiBaseUrl.trim()
+      : defaultCloudApiBaseUrl;
+
+  static bool get hasCloudApi => cloudApiBaseUrl.isNotEmpty;
 
   // Standard Zhengfang JWGLXT v9 paths
   static const String loginPagePath = '/xtgl/login_slogin.html';

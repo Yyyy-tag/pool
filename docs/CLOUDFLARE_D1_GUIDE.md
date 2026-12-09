@@ -110,7 +110,19 @@ Flutter 客户端已内置 [`lib/services/hub_cloud_service.dart`](../lib/servic
 
 ---
 
-## 6. 常用运维管理命令（curl 示例）
+## 6. 使用内置 Web 后台管理看板（`/admin`）
+
+Worker 已自带零依赖的可视化后台看板，访问：
+- `https://api.yourdomain.com/admin`（或未绑自定义域名时在代理环境下访问 `https://pool.m19556511036.workers.dev/admin`）
+
+输入 `ADMIN_TOKEN` 登录后即可一站式操作：
+1. **数据概览**：查看累计装机、今日/昨日 DAU、近 7 日 WAU、近 30 日 MAU、30 天日活柱状图、版本/平台分布。
+2. **版本推送**：点击「从 GitHub 最新 Release 自动填充」或手动填写版本号/国内镜像链接/强更标记，立即向 App 推送更新弹窗。
+3. **校园公告**：发布或下线临时通知（如教务系统维护提醒），实时展示在 App「池」水池中心顶部。
+4. **用户反馈**：筛选待处理反馈、展开脱敏诊断日志、一键标记「已解决」或「忽略」。
+5. **热配置**：动态维护全局只读配置项（如 `term_start_monday`）。
+
+### 命令行运维参考（curl 示例）
 
 ```bash
 API="https://api.yourdomain.com"

@@ -1,3 +1,4 @@
+import { renderAdminHtml, renderLandingHtml } from './admin_ui';
 import { createGitHubIssueForFeedback, fetchLatestGitHubRelease } from './github';
 import type {
   AnnouncementPayload,
@@ -515,6 +516,35 @@ async function handleAdminUpsertAnnouncement(request: Request, env: Env): Promis
   return jsonResponse({ ok: true, id, isActive: isActive === 1 });
 }
 
+async function handleAdminListReleases(env: Env): Promise<Response> {
+  const res = await env.DB.prepare(
+    `SELECT version, build_number, notes, download_url, mirror_url,
+            min_supported_build, force_update, published_at, is_active
+       FROM releases
+      ORDER BY build_number DESC, published_at DESC
+      LIMIT 50`,
+  ).all();
+  return jsonResponse({ ok: true, items: res.results ?? [] });
+}
+
+async function handleAdminListAnnouncements(env: Env): Promise<Response> {
+  const res = await env.DB.prepare(
+    `SELECT id, title, body, level, min_build, max_build,
+            link_url, starts_at, ends_at, is_active, created_at
+       FROM announcements
+      ORDER BY created_at DESC
+      LIMIT 50`,
+  ).all();
+  return jsonResponse({ ok: true, items: res.results ?? [] });
+}
+
+async function handleAdminListConfig(env: Env): Promise<Response> {
+  const res = await env.DB.prepare(
+    `SELECT key, value, updated_at FROM remote_config ORDER BY key ASC`,
+  ).all();
+  return jsonResponse({ ok: true, items: res.results ?? [] });
+}
+
 async function handleAdminUpsertConfig(request: Request, env: Env): Promise<Response> {
   const body = await readJsonBody<{ key?: unknown; value?: unknown }>(request, 4096);
   const key = clampString(body?.key, 64);
@@ -533,6 +563,18 @@ async function handleAdminUpsertConfig(request: Request, env: Env): Promise<Resp
   return jsonResponse({ ok: true, key, value });
 }
 
+function htmlResponse(html: string): Response {
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -543,8 +585,16 @@ export default {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      // Web landing & built-in admin dashboard
+      if (request.method === 'GET' && path === '/') {
+        return htmlResponse(renderLandingHtml(env.GITHUB_REPO ?? 'Yyyy-tag/pool'));
+      }
+      if (request.method === 'GET' && path === '/admin') {
+        return htmlResponse(renderAdminHtml(env.GITHUB_REPO ?? 'Yyyy-tag/pool'));
+      }
+
       // Public API routes
-      if (request.method === 'GET' && (path === '/' || path === '/api/v1/health')) {
+      if (request.method === 'GET' && path === '/api/v1/health') {
         return await handleHealth(env);
       }
       if (request.method === 'GET' && path === '/api/v1/bootstrap') {
@@ -568,6 +618,10 @@ export default {
         if (request.method === 'GET' && path === '/api/v1/admin/stats') {
           return await handleAdminStats(request, env);
         }
+        if (request.method === 'GET' && path === '/api/v1/admin/github-latest') {
+          const release = await fetchLatestGitHubRelease(env);
+          return jsonResponse({ ok: true, release });
+        }
         if (request.method === 'GET' && path === '/api/v1/admin/feedbacks') {
           return await handleAdminListFeedbacks(request, env);
         }
@@ -575,11 +629,20 @@ export default {
         if (request.method === 'PATCH' && patchMatch) {
           return await handleAdminPatchFeedback(Number.parseInt(patchMatch[1], 10), request, env);
         }
+        if (request.method === 'GET' && path === '/api/v1/admin/releases') {
+          return await handleAdminListReleases(env);
+        }
         if (request.method === 'POST' && path === '/api/v1/admin/releases') {
           return await handleAdminUpsertRelease(request, env);
         }
+        if (request.method === 'GET' && path === '/api/v1/admin/announcements') {
+          return await handleAdminListAnnouncements(env);
+        }
         if (request.method === 'POST' && path === '/api/v1/admin/announcements') {
           return await handleAdminUpsertAnnouncement(request, env);
+        }
+        if (request.method === 'GET' && path === '/api/v1/admin/config') {
+          return await handleAdminListConfig(env);
         }
         if (request.method === 'PUT' && path === '/api/v1/admin/config') {
           return await handleAdminUpsertConfig(request, env);

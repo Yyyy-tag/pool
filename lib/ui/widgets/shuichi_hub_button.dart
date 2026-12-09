@@ -587,9 +587,44 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
           ..showSnackBar(SnackBar(content: Text(res.message)));
       }
     } else {
+      final isNetErr = res.message.contains('网络');
+      if (isNetErr && _contentCtrl.text.trim().isNotEmpty) {
+        final draft = StringBuffer()
+          ..writeln('[${_category.label}] ${_contentCtrl.text.trim()}');
+        if (_contactCtrl.text.trim().isNotEmpty) {
+          draft.writeln('联系方式：${_contactCtrl.text.trim()}');
+        }
+        if (_attachDiagnostics) {
+          draft
+            ..writeln()
+            ..writeln(widget.controller.buildSanitizedDiagnostics());
+        }
+        await Clipboard.setData(ClipboardData(text: draft.toString()));
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(res.message)));
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              isNetErr ? '云端直连失败，已复制内容，可前往 GitHub 粘贴反馈' : res.message,
+            ),
+            action: isNetErr
+                ? SnackBarAction(
+                    label: '去 GitHub',
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      if (widget.hostContext.mounted) {
+                        _openUrlOrCopy(
+                          widget.hostContext,
+                          JwxtConstants.feedbackUrl,
+                        );
+                      }
+                    },
+                  )
+                : null,
+          ),
+        );
     }
   }
 
