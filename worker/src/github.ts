@@ -24,9 +24,17 @@ function getDefaultCache(): Cache | null {
  * Fetches the latest GitHub Release for `GITHUB_REPO` with a 10-minute edge cache
  * so clients never hit GitHub's 60 req/hr unauthenticated IP rate limit.
  */
-export async function fetchLatestGitHubRelease(env: Env): Promise<ReleasePayload | null> {
+export async function fetchLatestGitHubRelease(
+  env: Env,
+  mirrorPrefixOverride?: string,
+): Promise<ReleasePayload | null> {
   const repo = (env.GITHUB_REPO ?? 'Yyyy-tag/pool').trim();
   if (!repo) return null;
+
+  const effectiveMirror =
+    mirrorPrefixOverride !== undefined
+      ? mirrorPrefixOverride
+      : (env.DOWNLOAD_MIRROR_PREFIX ?? '');
 
   const cacheKeyUrl = `https://cache.shuichi.internal/github-release/${encodeURIComponent(repo)}`;
   const cacheKey = new Request(cacheKeyUrl, { method: 'GET' });
@@ -36,7 +44,11 @@ export async function fetchLatestGitHubRelease(env: Env): Promise<ReleasePayload
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
       try {
-        return (await cached.json()) as ReleasePayload;
+        const parsed = (await cached.json()) as ReleasePayload;
+        return {
+          ...parsed,
+          mirrorUrl: buildMirrorUrl(parsed.downloadUrl, effectiveMirror),
+        };
       } catch {
         // Fall through to live fetch
       }
@@ -54,33 +66,62 @@ export async function fetchLatestGitHubRelease(env: Env): Promise<ReleasePayload
   const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
     headers,
   });
-  if (!res.ok) return null;
 
-  const data = (await res.json()) as GitHubLatestRelease;
-  const rawTag = (data.tag_name ?? '').trim();
-  if (!rawTag) return null;
+  let payload: ReleasePayload | null = null;
+  if (res.ok) {
+    const data = (await res.json()) as GitHubLatestRelease;
+    const rawTag = (data.tag_name ?? '').trim();
+    if (rawTag) {
+      const cleanVersion = rawTag.replace(/^[vV]/, '');
+      const assets = Array.isArray(data.assets) ? data.assets : [];
+      const apkAsset = assets.find(
+        (a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'),
+      );
+      const htmlUrl = data.html_url || `https://github.com/${repo}/releases/tag/${rawTag}`;
+      const downloadUrl = apkAsset?.browser_download_url || htmlUrl;
+      payload = {
+        version: cleanVersion,
+        buildNumber: 0,
+        notes: (data.body ?? '').trim().slice(0, 4000),
+        downloadUrl,
+        mirrorUrl: buildMirrorUrl(downloadUrl, effectiveMirror),
+        htmlUrl,
+        minSupportedBuild: 0,
+        forceUpdate: false,
+        publishedAt: data.published_at || new Date().toISOString(),
+        source: 'github',
+      };
+    }
+  } else {
+    // Fallback when shared Workers egress IP hits api.github.com 60 req/hr rate limit:
+    // github.com/<repo>/releases/latest returns a 302 Location header with zero API rate limit.
+    const webRes = await fetch(`https://github.com/${repo}/releases/latest`, {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'shuichi-pool-worker/1.0' },
+    });
+    const loc = webRes.headers.get('location') ?? '';
+    const match = loc.match(/\/releases\/tag\/([^/?#]+)/);
+    if (match) {
+      const rawTag = decodeURIComponent(match[1]);
+      const cleanVersion = rawTag.replace(/^[vV]/, '');
+      const htmlUrl = `https://github.com/${repo}/releases/tag/${rawTag}`;
+      const downloadUrl = `https://github.com/${repo}/releases/download/${rawTag}/shuichi-${rawTag}.apk`;
+      payload = {
+        version: cleanVersion,
+        buildNumber: 0,
+        notes: '',
+        downloadUrl,
+        mirrorUrl: buildMirrorUrl(downloadUrl, effectiveMirror),
+        htmlUrl,
+        minSupportedBuild: 0,
+        forceUpdate: false,
+        publishedAt: new Date().toISOString(),
+        source: 'github',
+      };
+    }
+  }
 
-  const cleanVersion = rawTag.replace(/^[vV]/, '');
-  const assets = Array.isArray(data.assets) ? data.assets : [];
-  const apkAsset = assets.find(
-    (a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'),
-  );
-  const htmlUrl = data.html_url || `https://github.com/${repo}/releases/tag/${rawTag}`;
-  const downloadUrl = apkAsset?.browser_download_url || htmlUrl;
-  const mirrorUrl = buildMirrorUrl(downloadUrl, env.DOWNLOAD_MIRROR_PREFIX ?? '');
-
-  const payload: ReleasePayload = {
-    version: cleanVersion,
-    buildNumber: 0,
-    notes: (data.body ?? '').trim().slice(0, 4000),
-    downloadUrl,
-    mirrorUrl,
-    htmlUrl,
-    minSupportedBuild: 0,
-    forceUpdate: false,
-    publishedAt: data.published_at || new Date().toISOString(),
-    source: 'github',
-  };
+  if (!payload) return null;
 
   if (edgeCache) {
     await edgeCache.put(

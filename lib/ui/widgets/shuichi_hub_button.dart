@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -116,6 +118,7 @@ Future<void> showShuichiHubSheet(
   BuildContext context,
   AppController controller,
 ) async {
+  unawaited(controller.refreshHubOnSheetOpen());
   await showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -514,7 +517,15 @@ Future<void> _showUpdateDialog(
             onPressed: () => Navigator.of(dialogCtx).pop(),
             child: const Text('稍后'),
           ),
-        if (release.htmlUrl.isNotEmpty &&
+        if (release.mirrorUrl.isNotEmpty && release.downloadUrl.isNotEmpty)
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogCtx).pop();
+              _openUrlOrCopy(context, release.downloadUrl);
+            },
+            child: const Text('GitHub 原链'),
+          )
+        else if (release.htmlUrl.isNotEmpty &&
             release.htmlUrl != release.preferredDownloadUrl)
           TextButton(
             onPressed: () {
@@ -533,7 +544,7 @@ Future<void> _showUpdateDialog(
                   : JwxtConstants.releasesUrl,
             );
           },
-          child: const Text('下载更新'),
+          child: Text(release.mirrorUrl.isNotEmpty ? '加速下载' : '下载更新'),
         ),
       ],
     ),

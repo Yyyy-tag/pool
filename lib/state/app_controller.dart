@@ -226,6 +226,7 @@ class AppController extends ChangeNotifier {
   bool get checkingUpdate => _checkingUpdate;
 
   bool _hubBackgroundStarted = false;
+  DateTime? _lastHubRefreshAt;
 
   AppReleaseInfo? get availableUpdate {
     final rel = _hubBootstrap?.latestRelease;
@@ -394,11 +395,25 @@ class AppController extends ChangeNotifier {
     unawaited(_runBackgroundHubTasks());
   }
 
-  Future<void> _runBackgroundHubTasks() async {
-    if (_hubBackgroundStarted || _disposed || _isDemoMode) return;
+  Future<void> _runBackgroundHubTasks({bool force = false}) async {
+    if ((!force && _hubBackgroundStarted) || _disposed || _isDemoMode) return;
     _hubBackgroundStarted = true;
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await Future<void>.delayed(Duration(milliseconds: force ? 300 : 1200));
     if (_disposed || _isDemoMode) return;
+    unawaited(hubService.sendDailyPingIfNeeded());
+    await checkForUpdates(silent: true);
+  }
+
+  /// Refreshes announcements/updates and retries daily ping when the user opens
+  /// 水池中心 (throttled to once every 10s so announcements appear immediately).
+  Future<void> refreshHubOnSheetOpen() async {
+    if (_disposed || _isDemoMode) return;
+    final now = DateTime.now();
+    if (_lastHubRefreshAt != null &&
+        now.difference(_lastHubRefreshAt!) < const Duration(seconds: 10)) {
+      return;
+    }
+    _lastHubRefreshAt = now;
     unawaited(hubService.sendDailyPingIfNeeded());
     await checkForUpdates(silent: true);
   }
@@ -430,6 +445,9 @@ class AppController extends ChangeNotifier {
         '${JwxtConstants.appName} v${JwxtConstants.appVersion}+${JwxtConstants.appBuildNumber}',
       )
       ..writeln('Platform: ${HubCloudService.currentPlatformName()}')
+      ..writeln(
+        'CloudAPI: ${JwxtConstants.cloudApiBaseUrl} (${hubService.lastWorkerReachable ? 'online' : 'unreachable/fallback'})',
+      )
       ..writeln('Recent diagnostics (${logs.length}):');
     for (final item in logs) {
       final ts = item.timestamp.toIso8601String();
@@ -513,6 +531,7 @@ class AppController extends ChangeNotifier {
       _safeNotify();
 
       await syncAllRealtime();
+      unawaited(_runBackgroundHubTasks(force: true));
       return null;
     } on CaptchaRequiredException catch (e) {
       _pendingCaptcha = PendingCaptchaChallenge(
@@ -631,6 +650,7 @@ class AppController extends ChangeNotifier {
       _safeNotify();
 
       await syncAllRealtime();
+      unawaited(_runBackgroundHubTasks(force: true));
       return null;
     } catch (e) {
       _isBusy = false;

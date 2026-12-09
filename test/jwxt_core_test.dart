@@ -1334,8 +1334,12 @@ void main() {
       });
       expect(ghRel?.version, '2.1.18');
       expect(
-        ghRel?.preferredDownloadUrl,
+        ghRel?.downloadUrl,
         'https://github.com/Yyyy-tag/pool/releases/download/v2.1.18/shuichi-v2.1.18.apk',
+      );
+      expect(
+        ghRel?.preferredDownloadUrl,
+        'https://ghfast.top/https://github.com/Yyyy-tag/pool/releases/download/v2.1.18/shuichi-v2.1.18.apk',
       );
     });
 

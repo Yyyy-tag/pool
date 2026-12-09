@@ -58,10 +58,31 @@ async function handleHealth(env: Env): Promise<Response> {
   });
 }
 
+async function getEffectiveMirrorPrefix(env: Env, remoteConfig?: Record<string, string>): Promise<string> {
+  if (remoteConfig && Object.prototype.hasOwnProperty.call(remoteConfig, 'download_mirror_prefix')) {
+    return remoteConfig.download_mirror_prefix.trim();
+  }
+  const row = await env.DB.prepare("SELECT value FROM remote_config WHERE key = 'download_mirror_prefix'")
+    .first<{ value: string }>();
+  if (row) return row.value.trim();
+  return (env.DOWNLOAD_MIRROR_PREFIX ?? '').trim();
+}
+
 async function handleBootstrap(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const clientBuild = parseIntSafe(url.searchParams.get('build'), 0, 0, 999999);
   const nowIso = new Date().toISOString();
+
+  // Read global remote config first so dynamic mirror prefix applies immediately.
+  const cfgRes = await env.DB.prepare('SELECT key, value FROM remote_config').all<{
+    key: string;
+    value: string;
+  }>();
+  const remoteConfig: Record<string, string> = {};
+  for (const row of cfgRes.results ?? []) {
+    remoteConfig[row.key] = row.value;
+  }
+  const mirrorPrefix = await getEffectiveMirrorPrefix(env, remoteConfig);
 
   // 1. Resolve latest release: prefer D1 managed release, fall back to cached GitHub Releases.
   let latestRelease: ReleasePayload | null = null;
@@ -83,7 +104,7 @@ async function handleBootstrap(request: Request, env: Env): Promise<Response> {
       downloadUrl: managed.download_url,
       mirrorUrl:
         managed.mirror_url ||
-        buildMirrorUrl(managed.download_url, env.DOWNLOAD_MIRROR_PREFIX ?? ''),
+        buildMirrorUrl(managed.download_url, mirrorPrefix),
       htmlUrl: `https://github.com/${repo}/releases`,
       minSupportedBuild: managed.min_supported_build,
       forceUpdate:
@@ -93,7 +114,7 @@ async function handleBootstrap(request: Request, env: Env): Promise<Response> {
       source: 'd1',
     };
   } else {
-    latestRelease = await fetchLatestGitHubRelease(env);
+    latestRelease = await fetchLatestGitHubRelease(env, mirrorPrefix);
   }
 
   // 2. Resolve active announcement applicable to current time & build range.
@@ -121,16 +142,6 @@ async function handleBootstrap(request: Request, env: Env): Promise<Response> {
       }
     : null;
 
-  // 3. Read-only global remote config (e.g. recommended term_start_monday).
-  const cfgRes = await env.DB.prepare('SELECT key, value FROM remote_config').all<{
-    key: string;
-    value: string;
-  }>();
-  const remoteConfig: Record<string, string> = {};
-  for (const row of cfgRes.results ?? []) {
-    remoteConfig[row.key] = row.value;
-  }
-
   const body: BootstrapResponse = {
     ok: true,
     serverTime: nowIso,
@@ -138,7 +149,7 @@ async function handleBootstrap(request: Request, env: Env): Promise<Response> {
     announcement,
     remoteConfig,
   };
-  return jsonResponse(body, 200, { 'Cache-Control': 'public, max-age=180' });
+  return jsonResponse(body, 200, { 'Cache-Control': 'no-store' });
 }
 
 async function handlePing(request: Request, env: Env): Promise<Response> {
@@ -619,8 +630,9 @@ export default {
           return await handleAdminStats(request, env);
         }
         if (request.method === 'GET' && path === '/api/v1/admin/github-latest') {
-          const release = await fetchLatestGitHubRelease(env);
-          return jsonResponse({ ok: true, release });
+          const mirrorPrefix = await getEffectiveMirrorPrefix(env);
+          const release = await fetchLatestGitHubRelease(env, mirrorPrefix);
+          return jsonResponse({ ok: true, release, mirrorPrefix });
         }
         if (request.method === 'GET' && path === '/api/v1/admin/feedbacks') {
           return await handleAdminListFeedbacks(request, env);

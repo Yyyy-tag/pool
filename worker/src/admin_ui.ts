@@ -68,7 +68,9 @@ export function renderAdminHtml(repo: string): string {
     .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
     .tab{border:1px solid var(--border);background:#fff;color:#334155;padding:8px 14px;border-radius:10px;font-weight:700;cursor:pointer;font-size:13px}
     .tab.active{background:var(--primary);border-color:var(--primary);color:#fff}
-    .grid-kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-bottom:16px}
+    .grid-kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
+    @media (max-width:640px){.grid-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    .nowrap{white-space:nowrap}
     .kpi{background:#fff;border:1px solid var(--border);border-radius:14px;padding:14px}
     .kpi .label{font-size:12px;color:var(--muted)}
     .kpi .val{font-size:26px;font-weight:900;margin-top:4px;color:var(--text)}
@@ -113,10 +115,10 @@ export function renderAdminHtml(repo: string): string {
 <body>
   <div class="topbar">
     <div class="brand"><div class="logo">池</div><span>水池 (Pool) 后台看板</span></div>
-    <div class="row" style="flex:0 0 auto">
-      <a href="https://github.com/${safeRepo}/releases" target="_blank" rel="noopener" style="text-decoration:none;color:var(--primary);font-weight:700;font-size:13px">GitHub Releases</a>
-      <button id="btnRefresh" class="btn-soft btn-sm hidden" onclick="refreshAll()">刷新</button>
-      <button id="btnLogout" class="btn-ghost btn-sm hidden" onclick="logout()">退出</button>
+    <div class="row" style="flex:0 0 auto;flex-wrap:nowrap">
+      <a class="nowrap" href="https://github.com/${safeRepo}/releases" target="_blank" rel="noopener" style="text-decoration:none;color:var(--primary);font-weight:700;font-size:13px">GitHub Releases</a>
+      <button id="btnRefresh" class="btn-soft btn-sm nowrap hidden" onclick="refreshAll()">刷新</button>
+      <button id="btnLogout" class="btn-ghost btn-sm nowrap hidden" onclick="logout()">退出</button>
     </div>
   </div>
 
@@ -164,6 +166,24 @@ export function renderAdminHtml(repo: string): string {
 
       <!-- TAB 2: Releases -->
       <section id="tab-releases" class="hidden">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+            <h2 style="margin:0">APK 国内下载镜像（自动生效）</h2>
+            <button class="btn-soft btn-sm" onclick="previewBootstrap()">预览 App 实时下发结果</button>
+          </div>
+          <p class="muted" style="margin-top:0">无需进入 Cloudflare 后台：点选即可切换全校同学下载 GitHub APK 时自动拼接的国内加速前缀（留空则直连 GitHub）。</p>
+          <div class="row" style="margin-bottom:10px">
+            <input id="mirrorPrefixInput" placeholder="https://ghfast.top/" />
+            <button class="btn-primary nowrap" style="flex:0 0 auto" onclick="saveMirrorPrefix()">保存镜像前缀</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn-soft btn-sm" onclick="setMirrorPreset('https://ghfast.top/')">ghfast.top（推荐）</button>
+            <button class="btn-soft btn-sm" onclick="setMirrorPreset('https://gh-proxy.com/')">gh-proxy.com（备用）</button>
+            <button class="btn-ghost btn-sm" onclick="setMirrorPreset('')">关闭镜像（直连 GitHub）</button>
+          </div>
+          <pre id="bootstrapPreview" class="hidden"></pre>
+        </div>
+
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
             <h2 style="margin:0">推送 / 覆盖新版本</h2>
@@ -585,9 +605,42 @@ export function renderAdminHtml(repo: string): string {
       } catch (e) { toast(e.message); }
     }
 
+    async function previewBootstrap() {
+      try {
+        const res = await fetch('/api/v1/bootstrap?version=2.1.17&build=24&platform=android');
+        const data = await res.json();
+        const pre = document.getElementById('bootstrapPreview');
+        pre.textContent = JSON.stringify(data, null, 2);
+        pre.classList.remove('hidden');
+        toast('已拉取 App 当前实时下发内容');
+      } catch (e) { toast(e.message); }
+    }
+
+    function setMirrorPreset(val) {
+      document.getElementById('mirrorPrefixInput').value = val;
+      saveMirrorPrefix();
+    }
+
+    async function saveMirrorPrefix() {
+      const val = document.getElementById('mirrorPrefixInput').value.trim();
+      try {
+        await api('/api/v1/admin/config', {
+          method: 'PUT',
+          body: JSON.stringify({ key: 'download_mirror_prefix', value: val }),
+        });
+        toast(val ? '已切换镜像前缀为 ' + val : '已切换为直连 GitHub');
+        await loadConfig();
+      } catch (e) { toast(e.message); }
+    }
+
     async function loadConfig() {
       const d = await api('/api/v1/admin/config');
       const items = d.items || [];
+      const mirrorRow = items.find(c => c.key === 'download_mirror_prefix');
+      const mirrorInput = document.getElementById('mirrorPrefixInput');
+      if (mirrorInput) {
+        mirrorInput.value = mirrorRow ? mirrorRow.value : 'https://ghfast.top/';
+      }
       const el = document.getElementById('cfgList');
       if (!items.length) { el.innerHTML = '<div class="muted">暂无热配置项</div>'; return; }
       el.innerHTML = items.map(c =>

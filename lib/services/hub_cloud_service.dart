@@ -18,19 +18,24 @@ class HubCloudService {
   final Dio _dio;
   final String _cloudApiBaseUrl;
   final String _githubLatestReleaseApiUrl;
+  final String _defaultMirrorPrefix;
   final DateTime Function() _clock;
+
+  bool _lastWorkerReachable = false;
+  bool get lastWorkerReachable => _lastWorkerReachable;
 
   HubCloudService({
     Dio? dio,
     String? cloudApiBaseUrl,
     String? githubLatestReleaseApiUrl,
+    String? defaultMirrorPrefix,
     DateTime Function()? clock,
   })  : _dio = dio ??
             Dio(
               BaseOptions(
-                connectTimeout: const Duration(seconds: 5),
-                receiveTimeout: const Duration(seconds: 6),
-                sendTimeout: const Duration(seconds: 5),
+                connectTimeout: const Duration(seconds: 4),
+                receiveTimeout: const Duration(seconds: 5),
+                sendTimeout: const Duration(seconds: 4),
                 headers: const {
                   'Accept': 'application/json',
                   'User-Agent': 'ShuichiApp/${JwxtConstants.appVersion}',
@@ -42,7 +47,17 @@ class HubCloudService {
         ),
         _githubLatestReleaseApiUrl =
             githubLatestReleaseApiUrl ?? JwxtConstants.githubLatestReleaseApiUrl,
+        _defaultMirrorPrefix =
+            defaultMirrorPrefix ?? JwxtConstants.defaultDownloadMirrorPrefix,
         _clock = clock ?? DateTime.now;
+
+  static String buildMirrorUrl(String downloadUrl, String mirrorPrefix) {
+    final prefix = mirrorPrefix.trim();
+    if (prefix.isEmpty || !downloadUrl.startsWith('https://github.com/')) {
+      return '';
+    }
+    return prefix.endsWith('/') ? '$prefix$downloadUrl' : '$prefix/$downloadUrl';
+  }
 
   bool get isCloudConfigured => _cloudApiBaseUrl.isNotEmpty;
 
@@ -138,10 +153,12 @@ class HubCloudService {
         options: Options(contentType: Headers.jsonContentType),
       );
       if ((res.statusCode ?? 500) < 300) {
+        _lastWorkerReachable = true;
         await prefs.setString(_keyLastPingDay, today);
         return true;
       }
     } catch (_) {
+      _lastWorkerReachable = false;
       // Telemetry is strictly best-effort and must never surface errors.
     }
     return false;
@@ -149,7 +166,7 @@ class HubCloudService {
 
   /// Fetches latest release, announcement, and remote config.
   /// Uses Cloudflare Worker `/api/v1/bootstrap` when configured, with automatic
-  /// fallback to GitHub Releases API if not configured or unreachable.
+  /// fallback to GitHub Releases API (plus China download mirror) if unreachable.
   Future<HubBootstrapData?> fetchBootstrap({
     String appVersion = JwxtConstants.appVersion,
     int buildNumber = JwxtConstants.appBuildNumber,
@@ -166,9 +183,25 @@ class HubCloudService {
         );
         final map = _asJsonMap(res.data);
         if (map != null) {
-          return parseWorkerBootstrap(map, fetchedAt: _clock());
+          _lastWorkerReachable = true;
+          final parsed = parseWorkerBootstrap(map, fetchedAt: _clock());
+          if (parsed.latestRelease != null || parsed.announcement != null) {
+            return parsed;
+          }
+          // Worker reachable but no release returned yet: supplement from GitHub API
+          final ghRel = await fetchLatestGitHubRelease();
+          if (ghRel != null) {
+            return HubBootstrapData(
+              latestRelease: ghRel,
+              announcement: parsed.announcement,
+              remoteConfig: parsed.remoteConfig,
+              fetchedAt: parsed.fetchedAt,
+            );
+          }
+          return parsed;
         }
       } catch (_) {
+        _lastWorkerReachable = false;
         // Gracefully fall back to direct GitHub Releases API below.
       }
     }
@@ -195,7 +228,7 @@ class HubCloudService {
       );
       final map = _asJsonMap(res.data);
       if (map == null) return null;
-      return parseGitHubLatestRelease(map);
+      return parseGitHubLatestRelease(map, mirrorPrefix: _defaultMirrorPrefix);
     } catch (_) {
       return null;
     }
@@ -303,7 +336,10 @@ class HubCloudService {
     );
   }
 
-  static AppReleaseInfo? parseGitHubLatestRelease(Map<String, dynamic> json) {
+  static AppReleaseInfo? parseGitHubLatestRelease(
+    Map<String, dynamic> json, {
+    String mirrorPrefix = JwxtConstants.defaultDownloadMirrorPrefix,
+  }) {
     final tag = (json['tag_name'] ?? '').toString().trim();
     if (tag.isEmpty) return null;
     final cleanVersion = tag.replaceFirst(RegExp(r'^[vV]'), '');
@@ -327,6 +363,7 @@ class HubCloudService {
       version: cleanVersion,
       notes: (json['body'] ?? '').toString().trim(),
       downloadUrl: downloadUrl,
+      mirrorUrl: buildMirrorUrl(downloadUrl, mirrorPrefix),
       htmlUrl: htmlUrl,
       publishedAt: (json['published_at'] ?? '').toString().trim(),
       source: 'github',

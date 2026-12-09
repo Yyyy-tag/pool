@@ -28,7 +28,7 @@
 
   "vars": {
     "GITHUB_REPO": "Yyyy-tag/pool",
-    "DOWNLOAD_MIRROR_PREFIX": "",
+    "DOWNLOAD_MIRROR_PREFIX": "https://ghfast.top/",
     "ENABLE_PUBLIC_STATS": "false"
   },
 

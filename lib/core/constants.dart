@@ -1,7 +1,7 @@
 class JwxtConstants {
   static const String appName = '水池';
-  static const String appVersion = '2.1.17';
-  static const int appBuildNumber = 24;
+  static const String appVersion = '2.1.18';
+  static const int appBuildNumber = 25;
   static const String schoolName = '河北水利电力学院';
   static const String defaultBaseUrl = 'https://jwxt.hbwe.edu.cn/jwglxt';
   static const String schoolCalendarUrl = 'https://jiaowu.hbwe.edu.cn/xl.htm';
@@ -27,6 +27,9 @@ class JwxtConstants {
   static const String releasesUrl = 'https://github.com/Yyyy-tag/pool/releases';
   static const String githubLatestReleaseApiUrl =
       'https://api.github.com/repos/Yyyy-tag/pool/releases/latest';
+
+  /// Default China-accessible GitHub Release APK download mirror prefix.
+  static const String defaultDownloadMirrorPrefix = 'https://ghfast.top/';
 
   /// Default deployed Cloudflare Worker base URL.
   /// Can be overridden at build time via `--dart-define=SHUICHI_API_BASE=https://api.yourdomain.com`
