@@ -1,0 +1,48 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pool",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+
+  // Production observability: Workers Logs + Traces enabled
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+
+  // Optional: bind your own domain once added to Cloudflare DNS so users in
+  // Mainland China avoid *.workers.dev DNS/SNI throttling.
+  // "routes": [
+  //   { "pattern": "api.yourdomain.com", "custom_domain": true }
+  // ],
+
+  "vars": {
+    "GITHUB_REPO": "Yyyy-tag/pool",
+    "DOWNLOAD_MIRROR_PREFIX": "",
+    "ENABLE_PUBLIC_STATS": "false"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "shuichi-pool-db",
+      "database_id": "b0d77e34-dfdc-448f-9b84-949615d33a0e",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Daily maintenance at 03:15 UTC (11:15 Beijing Time): prune stale rate-limit windows.
+  "triggers": {
+    "crons": ["15 3 * * *"]
+  }
+}

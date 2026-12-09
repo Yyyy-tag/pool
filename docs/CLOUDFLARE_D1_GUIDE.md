@@ -49,19 +49,18 @@
 
 仓库已内置 [`.github/workflows/deploy-worker.yml`](../.github/workflows/deploy-worker.yml)，只需一次性在 Cloudflare 网页端创建 D1 并配置 GitHub Secrets：
 
-1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → 左侧 **Storage & Databases → D1 SQL Database** → 点击 **Create**，数据库名填 `shuichi-pool-db`，创建后复制 **Database ID**。
-2. 将复制的 `Database ID` 替换到 [`worker/wrangler.toml`](../worker/wrangler.toml) 中的 `database_id = "..."` 并提交到 `main`。
-3. 在 Cloudflare Dashboard → 右上角头像 → **My Profile → API Tokens → Create Token**，选择 **Edit Cloudflare Workers** 模板（额外勾选 **Account → D1 → Edit**），复制 Token 与 **Account ID**。
-4. 打开本 GitHub 仓库 `Settings → Secrets and variables → Actions`，添加以下 **Repository Secrets**：
+1. D1 数据库 `shuichi-pool-db` 已在亚太区（APAC）创建并完成建表，其 `database_id`（`b0d77e34-dfdc-448f-9b84-949615d33a0e`）已写入 [`worker/wrangler.jsonc`](../worker/wrangler.jsonc) 并绑定至 Worker `pool`。
+2. 在 Cloudflare Dashboard → 右上角头像 → **My Profile → API Tokens → Create Token**，选择 **Edit Cloudflare Workers** 模板（额外勾选 **Account → D1 → Edit**），复制 Token 与 **Account ID**。
+3. 打开本 GitHub 仓库 `Settings → Secrets and variables → Actions`，添加以下 **Repository Secrets**：
    - `CLOUDFLARE_API_TOKEN`：刚创建的 Cloudflare API Token
    - `CLOUDFLARE_ACCOUNT_ID`：你的 Cloudflare Account ID
-5. 在 GitHub 仓库的 **Actions** 页选择 **Deploy Cloudflare Worker & D1** → 点击 **Run workflow**，工作流会自动执行：
+4. 后续每次更新 `worker/` 或在 GitHub 仓库的 **Actions** 页点击 **Deploy Cloudflare Worker & D1 → Run workflow**，工作流会自动执行：
    - TypeScript 类型校验 (`npm run typecheck`)
-   - 自动在远端执行 `worker/migrations/0001_init.sql` 建表
-   - 部署 `shuichi-pool-api` Worker
-6. 部署完成后，在 Cloudflare Dashboard → **Workers & Pages → shuichi-pool-api → Settings → Variables and Secrets** 中添加加密 Secret：
-   - `ADMIN_TOKEN`：自定义强随机字符串（如 32 位以上，用于管理接口鉴权）
-   - `RATE_LIMIT_SALT`：自定义随机字符串（用于 IP 哈希加盐）
+   - 自动在远端增量执行 `worker/migrations/` 迁移脚本
+   - 部署 `pool` Worker
+5. 如需轮换密钥或新增 GitHub Issue 自动转发，可在 Cloudflare Dashboard → **Workers & Pages → pool → Settings → Variables and Secrets** 中管理加密 Secret：
+   - `ADMIN_TOKEN`：管理接口鉴权令牌
+   - `RATE_LIMIT_SALT`：IP 哈希限流盐值
    - `GITHUB_TOKEN`（可选）：带有本仓库 `Issues: Read and write` 权限的 Fine-grained PAT，开启后应用内反馈会自动同步创建 GitHub Issue。
 
 ### 方式 B：本地 CLI 部署（已安装 Node.js 20+）
@@ -70,8 +69,6 @@
 cd worker
 npm install
 npx wrangler login
-npx wrangler d1 create shuichi-pool-db
-# 将输出的 database_id 填入 worker/wrangler.toml
 npm run db:migrate:remote
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put RATE_LIMIT_SALT
@@ -87,9 +84,9 @@ npm run deploy
 
 **生产环境强烈建议绑定自定义域名**：
 1. 准备一个托管在 Cloudflare DNS 的域名（如 `pool.example.com`）。
-2. 在 Cloudflare Dashboard → `shuichi-pool-api` → **Settings → Domains & Routes → Add → Custom Domain**，填入 `api.pool.example.com`（或取消注释 `worker/wrangler.toml` 中的 `routes` 字段）。
+2. 在 Cloudflare Dashboard → `pool` → **Settings → Domains & Routes → Add → Custom Domain**，填入 `api.pool.example.com`（或取消注释 `worker/wrangler.jsonc` 中的 `routes` 字段）。
 3. Cloudflare 会自动签发 HTTPS 证书并全球 Anycast 路由，国内访问速度与稳定性远优于 `*.workers.dev`。
-4. 如希望 APK 下载在校园网更快，可在 `worker/wrangler.toml` 设置 `DOWNLOAD_MIRROR_PREFIX`（或将 APK 上传至 Cloudflare R2 自定义域名并调用 `/api/v1/admin/releases` 登记 `mirrorUrl`）。
+4. 如希望 APK 下载在校园网更快，可在 `worker/wrangler.jsonc` 设置 `DOWNLOAD_MIRROR_PREFIX`（或将 APK 上传至 Cloudflare R2 自定义域名并调用 `/api/v1/admin/releases` 登记 `mirrorUrl`）。
 
 ---
 

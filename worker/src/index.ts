@@ -589,6 +589,14 @@ export default {
       return errorResponse(404, 'NOT_FOUND', `Route not found: ${request.method} ${path}`);
     } catch (err) {
       const detail = err instanceof Error ? err.message : 'Internal server error';
+      console.error(
+        JSON.stringify({
+          event: 'request_error',
+          method: request.method,
+          path,
+          error: detail,
+        }),
+      );
       return errorResponse(500, 'INTERNAL_ERROR', detail);
     }
   },
@@ -596,8 +604,15 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
     // Prune rate-limit windows older than 24 hours so D1 storage stays minimal.
     const cutoff = Math.floor(Date.now() / 1000) - 86400;
-    await env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?1')
+    const res = await env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?1')
       .bind(cutoff)
       .run();
+    console.log(
+      JSON.stringify({
+        event: 'cron_prune_rate_limits',
+        cutoff,
+        changes: res.meta?.changes ?? 0,
+      }),
+    );
   },
 } satisfies ExportedHandler<Env>;

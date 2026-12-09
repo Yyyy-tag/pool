@@ -37,8 +37,8 @@ jobs:
             echo "Skipping deploy: CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not configured yet."
             exit 0
           fi
-          if grep -q '00000000-0000-0000-0000-000000000000' wrangler.toml; then
-            echo "Skipping deploy: replace placeholder database_id in worker/wrangler.toml with your D1 database ID first."
+          if grep -q '00000000-0000-0000-0000-000000000000' wrangler.jsonc; then
+            echo "Skipping deploy: replace placeholder database_id in worker/wrangler.jsonc with your D1 database ID first."
             exit 0
           fi
           npx wrangler d1 migrations apply shuichi-pool-db --remote

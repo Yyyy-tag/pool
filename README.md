@@ -25,7 +25,7 @@
 ├── worker/                 # Cloudflare Worker + D1 SQLite 轻量后端
 │   ├── migrations/         # D1 SQLite 建表迁移脚本
 │   ├── src/                # Worker TypeScript 路由、限流、GitHub 缓存与转发
-│   └── wrangler.toml       # Cloudflare 部署配置
+│   └── wrangler.jsonc      # Cloudflare 部署配置（绑定 D1 + 日志/链路追踪）
 ├── docs/                   # 架构与部署文档
 │   └── CLOUDFLARE_D1_GUIDE.md
 ├── test/                   # Flutter 单元测试与 Widget 集成测试

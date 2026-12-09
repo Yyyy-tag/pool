@@ -36,7 +36,7 @@ cd worker
 npm install
 npx wrangler login
 npx wrangler d1 create shuichi-pool-db
-# 将输出的 database_id 填入 worker/wrangler.toml
+# 已绑定生产 D1 (APAC): b0d77e34-dfdc-448f-9b84-949615d33a0e（见 worker/wrangler.jsonc）
 npm run db:migrate:remote
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put RATE_LIMIT_SALT
