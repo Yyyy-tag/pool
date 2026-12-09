@@ -1,0 +1,72 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v2.1.17)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run analyze & tests
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build arm64-v8a Release APK
+        env:
+          SHUICHI_API_BASE: ${{ vars.SHUICHI_API_BASE }}
+        run: |
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --obfuscate \
+            --split-debug-info=build/app/outputs/symbols \
+            --dart-define=SHUICHI_API_BASE="${SHUICHI_API_BASE}"
+
+      - name: Prepare release artifacts
+        id: prep
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/shuichi-${TAG}.apk"
+          (cd dist && sha256sum "shuichi-${TAG}.apk" > SHA256SUMS.txt)
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag }}
+          name: 水池 ${{ steps.prep.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            dist/shuichi-${{ steps.prep.outputs.tag }}.apk
+            dist/SHA256SUMS.txt

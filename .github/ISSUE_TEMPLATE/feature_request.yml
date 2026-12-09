@@ -1,0 +1,12 @@
+name: 功能建议 (Feature Request)
+description: 提出新功能想法或体验优化建议
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望新增或优化的功能
+      placeholder: 描述你的使用场景与期待效果
+    validations:
+      required: true

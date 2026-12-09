@@ -1,0 +1,1341 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/bitmask_utils.dart';
+import '../core/constants.dart';
+import '../models/models.dart';
+import '../services/cet_parser.dart';
+import '../services/demo_data.dart';
+import '../services/hub_cloud_service.dart';
+import '../services/jwxt_client.dart';
+import '../services/local_cache.dart';
+import '../services/school_calendar_service.dart';
+import '../services/secure_vault.dart';
+import '../services/zq2ke_client.dart';
+
+class PendingCaptchaChallenge {
+  final String message;
+  final String csrfToken;
+  final Uint8List? imageBytes;
+  final String studentId;
+  final String password;
+  final bool rememberCredentials;
+
+  const PendingCaptchaChallenge({
+    required this.message,
+    required this.csrfToken,
+    required this.imageBytes,
+    required this.studentId,
+    required this.password,
+    required this.rememberCredentials,
+  });
+}
+
+class AppController extends ChangeNotifier {
+  final SecureVault vault;
+  final LocalCacheService cache;
+  final JwxtClient client;
+  final Zq2keClient zq2keClient;
+  final SchoolCalendarService calendarService;
+  final HubCloudService hubService;
+
+  AppController({
+    SecureVault? vault,
+    LocalCacheService? cache,
+    JwxtClient? client,
+    Zq2keClient? zq2keClient,
+    SchoolCalendarService? calendarService,
+    HubCloudService? hubService,
+  })  : vault = vault ?? SecureVault(),
+        cache = cache ?? LocalCacheService(),
+        client = client ?? JwxtClient(),
+        zq2keClient = zq2keClient ?? Zq2keClient(),
+        calendarService = calendarService ?? SchoolCalendarService(),
+        hubService = hubService ?? HubCloudService() {
+    final def = JwxtConstants.defaultTermForDate(DateTime.now());
+    _selectedTerm = AcademicTerm(xnm: def.xnm, xqm: def.xqm);
+    _gradesTerm = AcademicTerm(xnm: def.xnm, xqm: def.xqm);
+    _scheduleConfig = ScheduleConfig.forSeason(
+      ScheduleConfig.defaultSeasonForDate(DateTime.now()),
+    );
+  }
+
+  bool _initializing = true;
+  bool get initializing => _initializing;
+
+  bool _isAuthenticated = false;
+  bool get isAuthenticated => _isAuthenticated;
+
+  bool _isDemoMode = false;
+  bool get isDemoMode => _isDemoMode;
+
+  bool _isBusy = false;
+  bool get isBusy => _isBusy;
+
+  bool _isSilentRelogin = false;
+  bool get isSilentRelogin => _isSilentRelogin;
+
+  bool _autoLoginEnabled = true;
+  bool get autoLoginEnabled => _autoLoginEnabled;
+
+  String _baseUrl = JwxtConstants.defaultBaseUrl;
+  String get baseUrl => _baseUrl;
+
+  bool _allowBadCert = false;
+  bool get allowBadCert => _allowBadCert;
+
+  DateTime _termStartMonday = DateTime.now();
+  DateTime get termStartMonday => _termStartMonday;
+
+  late ScheduleConfig _scheduleConfig;
+  ScheduleConfig get scheduleConfig => _scheduleConfig;
+
+  UiPreferences _uiPrefs = const UiPreferences();
+  UiPreferences get uiPrefs => _uiPrefs;
+
+  int get currentTeachingWeek =>
+      ZhengfangBitmask.computeCurrentWeek(_termStartMonday);
+
+  StudentProfile? _profile;
+  StudentProfile? get profile => _profile;
+
+  SavedCredentials? _savedCredentials;
+  SavedCredentials? get savedCredentials => _savedCredentials;
+
+  /// Inferred 4-digit enrollment year (e.g. `2024`) used to format academic
+  /// terms as `大一上学期`..`大四下学期` and bound picker options to enrollment..graduation.
+  int? get enrollmentYear => JwxtConstants.inferEnrollmentYear(
+        gradeYear: _profile?.gradeYear,
+        studentId: _profile?.studentId.isNotEmpty == true
+            ? _profile!.studentId
+            : _savedCredentials?.studentId,
+        className: _profile?.className.isNotEmpty == true
+            ? _profile!.className
+            : _timetable?.className,
+      );
+
+  String formatTerm(AcademicTerm term) =>
+      term.gradeDisplayName(enrollmentYear: enrollmentYear);
+
+  String formatRawTerm(String xnm, String xqm) =>
+      AcademicTerm(xnm: xnm, xqm: xqm)
+          .gradeDisplayName(enrollmentYear: enrollmentYear);
+
+  late AcademicTerm _selectedTerm;
+  AcademicTerm get selectedTerm => _selectedTerm;
+
+  late AcademicTerm _gradesTerm;
+  AcademicTerm get gradesTerm => _gradesTerm;
+
+  SyncPhase _syncPhase = SyncPhase.idle;
+  SyncPhase get syncPhase => _syncPhase;
+  SyncPhase _phaseBeforeRelogin = SyncPhase.idle;
+
+  String? _syncMessage;
+  String? get syncMessage => _syncMessage;
+
+  int _syncPulseId = 0;
+  int get syncPulseId => _syncPulseId;
+
+  DateTime? _lastSyncedAt;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+
+  /// Timestamp of the last live verified JWXT session in this app process.
+  DateTime? _lastLiveVerifiedAt;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // Module data
+  TimetableData? _timetable;
+  TimetableData? get timetable => _timetable;
+
+  RoomFilterOptions _roomFilters = const RoomFilterOptions();
+  RoomFilterOptions get roomFilters => _roomFilters;
+
+  List<EmptyRoomItem> _emptyRooms = const [];
+  List<EmptyRoomItem> get emptyRooms => _emptyRooms;
+
+  List<EmptyRoomItem> _allRoomsCatalog = const [];
+  List<EmptyRoomItem> get allRoomsCatalog => _allRoomsCatalog;
+
+  bool _catalogFetchedThisSession = false;
+
+  bool _loadingRooms = false;
+  bool get loadingRooms => _loadingRooms;
+
+  bool _roomsFromCache = false;
+  bool get roomsFromCache => _roomsFromCache;
+
+  DateTime? _roomsCachedAt;
+  DateTime? get roomsCachedAt => _roomsCachedAt;
+
+  String? _roomsError;
+  String? get roomsError => _roomsError;
+
+  List<GradeItem> _grades = const [];
+  List<GradeItem> get grades => _grades;
+
+  List<ExamItem> _exams = const [];
+  List<ExamItem> get exams => _exams;
+
+  // CET-4 / CET-6 (中国教育考试网)
+  CetData _cetData = const CetData();
+  CetData get cetData => _cetData;
+
+  // School Calendar images (https://jiaowu.hbwe.edu.cn/xl.htm)
+  List<SchoolCalendarItem> _schoolCalendars = const [];
+  List<SchoolCalendarItem> get schoolCalendars => _schoolCalendars;
+
+  bool _loadingCalendars = false;
+  bool get loadingCalendars => _loadingCalendars;
+
+  String? _calendarsError;
+  String? get calendarsError => _calendarsError;
+
+  // Second Class (中青二课)
+  String? _zq2keToken;
+  bool get isZq2keLinked => _zq2keToken != null && _zq2keToken!.isNotEmpty;
+
+  SecondClassData? _secondClass;
+  SecondClassData? get secondClass => _secondClass;
+
+  bool _loadingSecondClass = false;
+  bool get loadingSecondClass => _loadingSecondClass;
+
+  String? _secondClassError;
+  String? get secondClassError => _secondClassError;
+
+  PendingCaptchaChallenge? _pendingCaptcha;
+  PendingCaptchaChallenge? get pendingCaptcha => _pendingCaptcha;
+
+  // 水池中心 (Hub) cloud state: update check, announcements, anonymous daily ping
+  HubBootstrapData? _hubBootstrap;
+  HubBootstrapData? get hubBootstrap => _hubBootstrap;
+
+  bool _checkingUpdate = false;
+  bool get checkingUpdate => _checkingUpdate;
+
+  bool _hubBackgroundStarted = false;
+
+  AppReleaseInfo? get availableUpdate {
+    final rel = _hubBootstrap?.latestRelease;
+    if (rel == null) return null;
+    return rel.isNewerThan(
+      currentVersion: JwxtConstants.appVersion,
+      currentBuild: JwxtConstants.appBuildNumber,
+    )
+        ? rel
+        : null;
+  }
+
+  HubAnnouncement? get activeAnnouncement => _hubBootstrap?.announcement;
+
+  Future<void> bootstrap() async {
+    _initializing = true;
+    _safeNotify();
+
+    final def = JwxtConstants.defaultTermForDate(DateTime.now());
+    _selectedTerm = AcademicTerm(xnm: def.xnm, xqm: def.xqm);
+    _gradesTerm = AcademicTerm(xnm: def.xnm, xqm: def.xqm);
+
+    // Phase 1: Load core startup preferences in parallel (eliminates sequential await waterfall!)
+    final initResults = await Future.wait<dynamic>([
+      vault.getBaseUrl(),
+      vault.getAllowBadCert(),
+      vault.getTermStartMonday(),
+      vault.getAutoLogin(),
+      vault.loadCredentials(),
+      vault.getScheduleConfig(),
+      vault.getUiPreferences(),
+      vault.loadZq2keToken(),
+      cache.loadEndpoints(),
+      cache.loadProfile(),
+      cache.loadTimetable(_selectedTerm.xnm, _selectedTerm.xqm),
+      cache.loadLastSync('timetable'),
+    ]);
+    if (_disposed) return;
+
+    _baseUrl = initResults[0] as String;
+    _allowBadCert = initResults[1] as bool;
+    _termStartMonday = initResults[2] as DateTime;
+    _autoLoginEnabled = initResults[3] as bool;
+    _savedCredentials = initResults[4] as SavedCredentials?;
+    _scheduleConfig = initResults[5] as ScheduleConfig;
+    _uiPrefs = initResults[6] as UiPreferences;
+    _zq2keToken = initResults[7] as String?;
+    final endpoints = initResults[8] as DiscoveredEndpoints;
+    final cachedProfile = initResults[9] as StudentProfile?;
+    _timetable = initResults[10] as TimetableData?;
+    _lastSyncedAt = initResults[11] as DateTime?;
+
+    await client.init(baseUrl: _baseUrl, allowBadCert: _allowBadCert);
+    if (_disposed) return;
+    client.setEndpoints(endpoints);
+    client.credentialsProvider = () => vault.loadCredentials();
+    client.lastAutoReloginDateProvider = () => vault.getLastAutoReloginDate();
+    client.onAutoReloginDateSaved = (dateKey) => vault.setLastAutoReloginDate(dateKey);
+    client.onSilentReloginChanged = (inProgress) {
+      _isSilentRelogin = inProgress;
+      if (inProgress) {
+        if (_syncPhase != SyncPhase.silentRelogin) {
+          _phaseBeforeRelogin = _syncPhase;
+        }
+        _syncPhase = SyncPhase.silentRelogin;
+        _syncMessage = '正在自动续登...';
+      } else if (_syncPhase == SyncPhase.silentRelogin) {
+        _syncPhase = _phaseBeforeRelogin == SyncPhase.syncing
+            ? SyncPhase.syncing
+            : SyncPhase.idle;
+        _syncMessage = _syncPhase == SyncPhase.syncing ? '正在同步...' : null;
+      }
+      _safeNotify();
+    };
+
+    final hasCookies = await client.hasStoredCookies();
+    if (_disposed) return;
+
+    if ((_savedCredentials != null && _autoLoginEnabled) || hasCookies) {
+      _profile = cachedProfile ??
+          StudentProfile(
+            studentId: _savedCredentials?.studentId ?? '',
+            name: _savedCredentials?.studentId ?? '同学',
+          );
+      _isAuthenticated = true;
+
+      // If user chose Academics or SecondClass as default tab, pre-load that single tab before frame 1
+      if (_uiPrefs.defaultTab == AppTabId.academics) {
+        final acad = await Future.wait<dynamic>([
+          cache.loadGrades(_gradesTerm.xnm, _gradesTerm.xqm),
+          cache.loadExams(_selectedTerm.xnm, _selectedTerm.xqm),
+          cache.loadCetData(),
+        ]);
+        if (_disposed) return;
+        _grades = (acad[0] as List<GradeItem>?) ?? const [];
+        _exams = (acad[1] as List<ExamItem>?) ?? const [];
+        _cetData = (acad[2] as CetData?) ?? const CetData();
+      } else if (_uiPrefs.defaultTab == AppTabId.secondClass) {
+        _secondClass = await cache.loadSecondClass();
+        if (_disposed) return;
+      }
+
+      // Render Frame 1 immediately with zero blocking disk I/O!
+      _initializing = false;
+      _safeNotify();
+
+      // Phase 2: Hydrate secondary offline modules smoothly after first frame settles
+      unawaited(_hydrateSecondaryModulesDeferred());
+    } else {
+      _initializing = false;
+      _safeNotify();
+    }
+  }
+
+  Future<void> _hydrateSecondaryModulesDeferred() async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (_disposed || !_isAuthenticated || _isDemoMode) return;
+
+    final secondary = await Future.wait<dynamic>([
+      cache.loadGrades(_gradesTerm.xnm, _gradesTerm.xqm),
+      cache.loadExams(_selectedTerm.xnm, _selectedTerm.xqm),
+      cache.loadRoomFilters(),
+      cache.loadAllRoomsCatalog(),
+      cache.loadSecondClass(),
+      cache.loadCetData(),
+      cache.loadSchoolCalendars(),
+    ]);
+    if (_disposed || _isDemoMode) return;
+
+    _grades = (secondary[0] as List<GradeItem>?) ?? const [];
+    _exams = (secondary[1] as List<ExamItem>?) ?? const [];
+    _roomFilters =
+        (secondary[2] as RoomFilterOptions?) ?? const RoomFilterOptions();
+    _allRoomsCatalog = (secondary[3] as List<EmptyRoomItem>?) ?? const [];
+    _secondClass = secondary[4] as SecondClassData?;
+
+    final rawCet = (secondary[5] as CetData?) ?? const CetData();
+    final validity = <String, bool>{};
+    for (final rec in rawCet.scores) {
+      final p = rec.reportImagePath.trim();
+      if (p.isNotEmpty && !validity.containsKey(p)) {
+        validity[p] = await CetParser.isValidReportImageFileAsync(p);
+      }
+    }
+    if (_disposed || _isDemoMode) return;
+    _cetData = rawCet.sanitizeReportImages((path) => validity[path] ?? false);
+    if (!identical(_cetData, rawCet)) {
+      unawaited(cache.saveCetData(_cetData));
+    }
+
+    _schoolCalendars = SchoolCalendarService.deduplicateCalendars(
+      (secondary[6] as List<SchoolCalendarItem>?) ?? const [],
+    );
+    _safeNotify();
+
+    // Prune any bloated legacy SharedPreferences room snapshots silently in the background
+    unawaited(cache.pruneLegacySharedPreferences());
+
+    // Phase 3: Kick off network sync after initial animation/paint completes (~350ms total)
+    await Future<void>.delayed(const Duration(milliseconds: 240));
+    if (_disposed || !_isAuthenticated || _isDemoMode) return;
+    unawaitedSyncAll();
+    if (_zq2keToken != null && _zq2keToken!.isNotEmpty) {
+      unawaited(syncSecondClass());
+    }
+    unawaited(_runBackgroundHubTasks());
+  }
+
+  Future<void> _runBackgroundHubTasks() async {
+    if (_hubBackgroundStarted || _disposed || _isDemoMode) return;
+    _hubBackgroundStarted = true;
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (_disposed || _isDemoMode) return;
+    unawaited(hubService.sendDailyPingIfNeeded());
+    await checkForUpdates(silent: true);
+  }
+
+  /// Checks Cloudflare Worker `/api/v1/bootstrap` (or falls back to GitHub
+  /// Releases API) for a newer app version and optional announcements.
+  Future<HubBootstrapData?> checkForUpdates({bool silent = false}) async {
+    if (_checkingUpdate) return _hubBootstrap;
+    _checkingUpdate = true;
+    if (!silent) _safeNotify();
+    try {
+      final data = await hubService.fetchBootstrap();
+      if (_disposed) return data;
+      if (data != null) {
+        _hubBootstrap = data;
+      }
+      return data;
+    } finally {
+      _checkingUpdate = false;
+      _safeNotify();
+    }
+  }
+
+  /// Builds a sanitized diagnostic report safe to copy or attach to feedback.
+  String buildSanitizedDiagnostics({int maxEntries = 25}) {
+    final logs = client.diagnostics.take(maxEntries).toList();
+    final buf = StringBuffer()
+      ..writeln(
+        '${JwxtConstants.appName} v${JwxtConstants.appVersion}+${JwxtConstants.appBuildNumber}',
+      )
+      ..writeln('Platform: ${HubCloudService.currentPlatformName()}')
+      ..writeln('Recent diagnostics (${logs.length}):');
+    for (final item in logs) {
+      final ts = item.timestamp.toIso8601String();
+      final tag = item.isError ? 'ERR' : 'INF';
+      buf.writeln('[$ts][$tag][${item.category}] ${item.message}');
+    }
+    return HubCloudService.sanitizeDiagnosticsText(buf.toString());
+  }
+
+  Future<HubFeedbackResult> submitHubFeedback({
+    required HubFeedbackCategory category,
+    required String content,
+    String contact = '',
+    bool attachDiagnostics = true,
+  }) {
+    return hubService.submitFeedback(
+      category: category,
+      content: content,
+      contact: contact,
+      diagnostics: attachDiagnostics ? buildSanitizedDiagnostics() : '',
+    );
+  }
+
+  void unawaitedSyncAll() {
+    syncAllRealtime();
+  }
+
+  void _markSynced() {
+    _lastSyncedAt = DateTime.now();
+    _syncPhase = SyncPhase.synced;
+    _syncMessage = '已同步';
+    _syncPulseId++;
+  }
+
+  /// Standard login with student ID and password (RSA encrypted).
+  Future<String?> loginWithCredentials({
+    required String studentId,
+    required String password,
+    required bool rememberAndAutoLogin,
+    String? captchaCode,
+    String? reuseCsrfToken,
+  }) async {
+    _isBusy = true;
+    _isDemoMode = false;
+    notifyListeners();
+
+    try {
+      final prof = await client.login(
+        studentId: studentId,
+        password: password,
+        captchaCode: captchaCode,
+        reuseCsrfToken: reuseCsrfToken,
+      );
+
+      _pendingCaptcha = null;
+      _profile = prof;
+      _isAuthenticated = true;
+      _autoLoginEnabled = rememberAndAutoLogin;
+
+      if (rememberAndAutoLogin) {
+        final creds = SavedCredentials(
+          studentId: studentId.trim(),
+          password: password,
+          autoLogin: true,
+        );
+        await vault.saveCredentials(creds);
+        _savedCredentials = creds;
+      } else {
+        await vault.clearCredentials();
+        await vault.setAutoLogin(false);
+        _savedCredentials = null;
+      }
+
+      await cache.saveProfile(prof);
+      await cache.saveEndpoints(client.endpoints);
+      await vault.clearLastAutoReloginDate();
+      client.resetDailyAutoReloginMemory();
+      _lastLiveVerifiedAt = DateTime.now();
+
+      _isBusy = false;
+      _safeNotify();
+
+      await syncAllRealtime();
+      return null;
+    } on CaptchaRequiredException catch (e) {
+      _pendingCaptcha = PendingCaptchaChallenge(
+        message: e.message,
+        csrfToken: e.csrfToken,
+        imageBytes: e.captchaImage,
+        studentId: studentId,
+        password: password,
+        rememberCredentials: rememberAndAutoLogin,
+      );
+      _isBusy = false;
+      notifyListeners();
+      return e.message;
+    } on JwxtException catch (e) {
+      _isBusy = false;
+      notifyListeners();
+      return e.message;
+    } catch (e) {
+      _isBusy = false;
+      notifyListeners();
+      return '登录失败：$e';
+    }
+  }
+
+  Future<void> refreshPendingCaptchaImage() async {
+    final current = _pendingCaptcha;
+    if (current == null) return;
+    final bytes = await client.fetchCaptchaImage();
+    _pendingCaptcha = PendingCaptchaChallenge(
+      message: current.message,
+      csrfToken: current.csrfToken,
+      imageBytes: bytes,
+      studentId: current.studentId,
+      password: current.password,
+      rememberCredentials: current.rememberCredentials,
+    );
+    notifyListeners();
+  }
+
+  Future<String?> submitPendingCaptcha(String code) async {
+    final current = _pendingCaptcha;
+    if (current == null) return null;
+    return loginWithCredentials(
+      studentId: current.studentId,
+      password: current.password,
+      rememberAndAutoLogin: current.rememberCredentials,
+      captchaCode: code,
+      reuseCsrfToken: current.csrfToken,
+    );
+  }
+
+  void dismissPendingCaptcha() {
+    _pendingCaptcha = null;
+    notifyListeners();
+  }
+
+  /// Ensures the JWXT session is verified and fresh before launching the embedded
+  /// WebView portal so opening the official site the next day injects a valid
+  /// `JSESSIONID` instead of an expired cookie that redirects to CAS.
+  Future<SavedCredentials?> prepareSessionForWebView() async {
+    final creds = await vault.loadCredentials();
+    if (!_isDemoMode && _isAuthenticated) {
+      final hasCookies = await client.hasStoredCookies();
+      final recentlyVerified = _lastLiveVerifiedAt != null &&
+          DateTime.now().difference(_lastLiveVerifiedAt!) <
+              const Duration(minutes: 5);
+      if (!hasCookies || !recentlyVerified) {
+        final ok = await client.ensureFreshSession(
+          studentId: creds?.studentId ?? _profile?.studentId ?? '',
+        );
+        if (ok) {
+          _lastLiveVerifiedAt = DateTime.now();
+        }
+      }
+    }
+    return creds;
+  }
+
+  /// Called when the embedded WebView successfully reaches Zhengfang's logged-in
+  /// homepage (either via direct login or CAS SSO) and syncs full `HttpOnly` cookies.
+  Future<void> onWebViewSessionRestored() async {
+    _lastLiveVerifiedAt = DateTime.now();
+    await vault.clearLastAutoReloginDate();
+    client.resetDailyAutoReloginMemory();
+    if (!_isDemoMode &&
+        _isAuthenticated &&
+        (_syncPhase == SyncPhase.error ||
+            _syncPhase == SyncPhase.cachedOffline)) {
+      unawaited(syncAllRealtime());
+    }
+  }
+
+  /// Called after the user logs in via the in-app WebView fallback.
+  Future<String?> completeWebViewLogin({
+    required String rawCookieHeader,
+    String? studentIdHint,
+  }) async {
+    _isBusy = true;
+    _isDemoMode = false;
+    notifyListeners();
+    try {
+      await client.importCookiesFromHeader(rawCookieHeader);
+      final prof = await client.verifySessionAndDiscover(
+        studentId: studentIdHint?.trim().isNotEmpty == true
+            ? studentIdHint!.trim()
+            : (_savedCredentials?.studentId ?? '教务用户'),
+      );
+      _profile = prof;
+      _isAuthenticated = true;
+      await cache.saveProfile(prof);
+      await cache.saveEndpoints(client.endpoints);
+      await vault.clearLastAutoReloginDate();
+      client.resetDailyAutoReloginMemory();
+      _lastLiveVerifiedAt = DateTime.now();
+      _isBusy = false;
+      _safeNotify();
+
+      await syncAllRealtime();
+      return null;
+    } catch (e) {
+      _isBusy = false;
+      notifyListeners();
+      return '网页登录状态同步失败：$e';
+    }
+  }
+
+  /// Enters offline demo mode with authentic HBWE sample data.
+  Future<void> enterDemoMode() async {
+    _isDemoMode = true;
+    _isAuthenticated = true;
+    _profile = DemoDataFactory.profile();
+    _timetable = DemoDataFactory.timetable(_selectedTerm.xnm, _selectedTerm.xqm);
+    _roomFilters = DemoDataFactory.roomFilters();
+    _grades = DemoDataFactory.grades(_gradesTerm.xnm, _gradesTerm.xqm);
+    _exams = DemoDataFactory.exams(_selectedTerm.xnm, _selectedTerm.xqm);
+    _secondClass = DemoDataFactory.secondClass();
+    _cetData = DemoDataFactory.cetData();
+    final nowBlock = _scheduleConfig.currentPeriodBlock(DateTime.now()).toSet();
+    final demoRooms = DemoDataFactory.emptyRooms(
+      EmptyRoomQuery(
+        xnm: _selectedTerm.xnm,
+        xqm: _selectedTerm.xqm,
+        week: currentTeachingWeek,
+        dayOfWeek: DateTime.now().weekday,
+        periods: nowBlock,
+      ),
+    );
+    _emptyRooms = demoRooms;
+    // Include extra currently-occupied demo rooms in the full catalog so search finds ALL rooms
+    _allRoomsCatalog = [
+      ...demoRooms,
+      const EmptyRoomItem(
+        roomId: '3A101',
+        roomCode: '3-A101',
+        roomName: '3号楼A栋101',
+        building: '3号教学楼',
+        campus: '主校区',
+        roomType: '多媒体',
+        seats: 90,
+        examSeats: 45,
+      ),
+      const EmptyRoomItem(
+        roomId: '1A302',
+        roomCode: '1-A302',
+        roomName: '1号楼A栋302',
+        building: '1号教学楼',
+        campus: '主校区',
+        roomType: '多媒体',
+        seats: 80,
+        examSeats: 40,
+      ),
+    ];
+    _catalogFetchedThisSession = true;
+    _lastSyncedAt = DateTime.now();
+    _syncPhase = SyncPhase.demo;
+    _syncMessage = '演示模式';
+    notifyListeners();
+  }
+
+  /// Synchronizes timetable, exams, grades, and empty-room filters in real time.
+  Future<void> syncAllRealtime() async {
+    if (_isDemoMode) {
+      _markSynced();
+      notifyListeners();
+      return;
+    }
+
+    _syncPhase = SyncPhase.syncing;
+    _syncMessage = '正在同步...';
+    notifyListeners();
+
+    try {
+      // Run timetable first as the SOLE session probe (with auto-relogin enabled).
+      // Once timetable succeeds, the session is verified live — run secondary modules
+      // with allowAutoRelogin: false & isolated catches so a closed exam/grades page
+      // NEVER triggers bogus re-login or wipes the valid session!
+      await _syncTimetableInternal(_selectedTerm);
+      _lastLiveVerifiedAt = DateTime.now();
+      await Future.wait<void>([
+        _syncExamsInternal(_selectedTerm, allowAutoRelogin: false)
+            .catchError((_) {}),
+        _syncGradesInternal(_gradesTerm, allowAutoRelogin: false)
+            .catchError((_) {}),
+        if (_roomFilters.isEmpty)
+          _syncRoomFiltersInternal(allowAutoRelogin: false).catchError((_) {}),
+      ]);
+      _markSynced();
+    } on CaptchaRequiredException catch (e) {
+      final creds = await vault.loadCredentials();
+      if (creds != null) {
+        _pendingCaptcha = PendingCaptchaChallenge(
+          message: '静默自动续登需要输入一次验证码',
+          csrfToken: e.csrfToken,
+          imageBytes: e.captchaImage,
+          studentId: creds.studentId,
+          password: creds.password,
+          rememberCredentials: creds.autoLogin,
+        );
+      }
+      _syncPhase = SyncPhase.cachedOffline;
+      _syncMessage = '需要输入一次验证码完成续登';
+    } catch (e) {
+      _syncPhase = (_timetable != null || _grades.isNotEmpty || _exams.isNotEmpty)
+          ? SyncPhase.cachedOffline
+          : SyncPhase.error;
+      _syncMessage = e is JwxtException ? e.message : '离线缓存 · 下拉重试';
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _syncTimetableInternal(AcademicTerm term) async {
+    final data = await client.fetchTimetable(xnm: term.xnm, xqm: term.xqm);
+    _timetable = data;
+    if (data.studentName.isNotEmpty) {
+      _profile = StudentProfile(
+        studentId: _profile?.studentId ?? _savedCredentials?.studentId ?? '',
+        name: data.studentName,
+        className: data.className,
+        college: _profile?.college ?? '',
+        major: _profile?.major ?? '',
+        gradeYear: _profile?.gradeYear ?? '',
+      );
+      await cache.saveProfile(_profile!);
+    }
+    await cache.saveTimetable(data);
+  }
+
+  Future<void> _syncExamsInternal(
+    AcademicTerm term, {
+    bool allowAutoRelogin = true,
+  }) async {
+    final list = await client.fetchExams(
+      xnm: term.xnm,
+      xqm: term.xqm,
+      allowAutoRelogin: allowAutoRelogin,
+    );
+    _exams = list;
+    await cache.saveExams(term.xnm, term.xqm, list);
+  }
+
+  Future<void> _syncGradesInternal(
+    AcademicTerm term, {
+    bool allowAutoRelogin = true,
+  }) async {
+    final list = await client.fetchGrades(
+      xnm: term.xnm,
+      xqm: term.xqm,
+      allowAutoRelogin: allowAutoRelogin,
+    );
+    _grades = list;
+    await cache.saveGrades(term.xnm, term.xqm, list);
+  }
+
+  Future<void> _syncRoomFiltersInternal({bool allowAutoRelogin = true}) async {
+    try {
+      final opts = await client.fetchRoomFilterOptions(
+        allowAutoRelogin: allowAutoRelogin,
+      );
+      if (!opts.isEmpty) {
+        _roomFilters = opts;
+        await cache.saveRoomFilters(opts);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> changeTimetableAndExamTerm(AcademicTerm term) async {
+    _selectedTerm = term;
+    notifyListeners();
+
+    if (_isDemoMode) {
+      _timetable = DemoDataFactory.timetable(term.xnm, term.xqm);
+      _exams = DemoDataFactory.exams(term.xnm, term.xqm);
+      _markSynced();
+      notifyListeners();
+      return;
+    }
+
+    _timetable = await cache.loadTimetable(term.xnm, term.xqm) ?? _timetable;
+    _exams = await cache.loadExams(term.xnm, term.xqm) ?? _exams;
+    notifyListeners();
+
+    _syncPhase = SyncPhase.syncing;
+    _syncMessage = '正在同步...';
+    notifyListeners();
+
+    try {
+      await Future.wait([
+        _syncTimetableInternal(term),
+        _syncExamsInternal(term),
+      ]);
+      _markSynced();
+    } catch (e) {
+      _syncPhase = SyncPhase.cachedOffline;
+      _syncMessage = e is JwxtException ? e.message : '切换学期同步失败';
+    }
+    notifyListeners();
+  }
+
+  Future<void> changeGradesTerm(AcademicTerm term) async {
+    _gradesTerm = term;
+    notifyListeners();
+
+    if (_isDemoMode) {
+      _grades = DemoDataFactory.grades(term.xnm, term.xqm);
+      _markSynced();
+      notifyListeners();
+      return;
+    }
+
+    final cached = await cache.loadGrades(term.xnm, term.xqm);
+    if (cached != null) {
+      _grades = cached;
+      notifyListeners();
+    }
+
+    _syncPhase = SyncPhase.syncing;
+    _syncMessage = '正在同步...';
+    notifyListeners();
+
+    try {
+      await _syncGradesInternal(term);
+      _markSynced();
+    } catch (e) {
+      _syncPhase = SyncPhase.cachedOffline;
+      _syncMessage = e is JwxtException ? e.message : '成绩同步失败';
+    }
+    notifyListeners();
+  }
+
+  Future<void> queryEmptyRooms(
+    EmptyRoomQuery query, {
+    bool forceRefresh = false,
+  }) async {
+    _roomsError = null;
+
+    if (_isDemoMode) {
+      _loadingRooms = true;
+      notifyListeners();
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      _emptyRooms = DemoDataFactory.emptyRooms(query);
+      _roomsFromCache = false;
+      _roomsCachedAt = DateTime.now();
+      _loadingRooms = false;
+      if (forceRefresh) _markSynced();
+      notifyListeners();
+      return;
+    }
+
+    // Check fast local cache first when not forcing a refresh
+    if (!forceRefresh && query.keyword.trim().isEmpty) {
+      final cached = await cache.loadEmptyRoomsCache(query.cacheKey);
+      if (cached != null) {
+        _emptyRooms = cached.rooms;
+        _roomsFromCache = true;
+        _roomsCachedAt = cached.cachedAt;
+        _loadingRooms = false;
+        notifyListeners();
+        return;
+      }
+    }
+
+    _loadingRooms = true;
+    notifyListeners();
+
+    try {
+      if (_roomFilters.isEmpty) {
+        await _syncRoomFiltersInternal();
+      }
+      final fetched = await client.fetchEmptyRooms(query);
+      _emptyRooms = fetched;
+      _roomsFromCache = false;
+      _roomsCachedAt = DateTime.now();
+      if (query.keyword.trim().isEmpty) {
+        await cache.saveEmptyRoomsCache(query.cacheKey, fetched);
+      }
+      _allRoomsCatalog = await cache.mergeAllRoomsCatalog(fetched);
+      _markSynced();
+    } on CaptchaRequiredException catch (e) {
+      final creds = await vault.loadCredentials();
+      if (creds != null) {
+        _pendingCaptcha = PendingCaptchaChallenge(
+          message: '查询空教室触发续登验证码',
+          csrfToken: e.csrfToken,
+          imageBytes: e.captchaImage,
+          studentId: creds.studentId,
+          password: creds.password,
+          rememberCredentials: creds.autoLogin,
+        );
+      }
+      _roomsError = '需要输入一次验证码完成续登';
+    } catch (e) {
+      _roomsError = e is JwxtException ? e.message : '查询空教室失败：$e';
+    } finally {
+      _loadingRooms = false;
+      notifyListeners();
+    }
+  }
+
+  /// Synchronous L1 memory cache peek for instant zero-jank room detail sheet open.
+  RoomScheduleData? peekRoomSchedule({
+    required EmptyRoomItem room,
+    required int week,
+    required int dayOfWeek,
+    bool fullWeek = false,
+  }) {
+    if (_isDemoMode) return null;
+    final term = _selectedTerm;
+    final roomId = room.roomId.isNotEmpty ? room.roomId : room.roomCode;
+    final scope = fullWeek ? 'all' : 'd$dayOfWeek';
+    final cacheKey = '${term.xnm}_${term.xqm}_w${week}_${scope}_$roomId';
+    return cache.peekRoomSchedule(cacheKey) ??
+        (!fullWeek
+            ? cache.peekRoomSchedule(
+                '${term.xnm}_${term.xqm}_w${week}_all_$roomId',
+              )
+            : null);
+  }
+
+  /// Loads a classroom's Venue Timetable (场地课表), using local cache first
+  /// unless [forceRefresh] is true.
+  Future<RoomScheduleData> loadRoomSchedule({
+    required EmptyRoomItem room,
+    required int week,
+    required int dayOfWeek,
+    bool fullWeek = false,
+    bool forceRefresh = false,
+  }) async {
+    final term = _selectedTerm;
+    final roomId = room.roomId.isNotEmpty ? room.roomId : room.roomCode;
+    final scope = fullWeek ? 'all' : 'd$dayOfWeek';
+    final cacheKey = '${term.xnm}_${term.xqm}_w${week}_${scope}_$roomId';
+
+    if (_isDemoMode) {
+      return DemoDataFactory.roomSchedule(
+        room,
+        xnm: term.xnm,
+        xqm: term.xqm,
+        week: week,
+        dayOfWeek: dayOfWeek,
+      );
+    }
+
+    if (!forceRefresh) {
+      final cached = await cache.loadRoomSchedule(cacheKey);
+      if (cached != null) return cached;
+      // Also reuse full-week cache for single-day lookups
+      if (!fullWeek) {
+        final fullCached = await cache.loadRoomSchedule(
+          '${term.xnm}_${term.xqm}_w${week}_all_$roomId',
+        );
+        if (fullCached != null) return fullCached;
+      }
+    }
+
+    final data = await client.fetchRoomSchedule(
+      room: room,
+      xnm: term.xnm,
+      xqm: term.xqm,
+      week: week,
+      dayOfWeek: dayOfWeek,
+      fullWeek: fullWeek,
+    );
+    await cache.saveRoomSchedule(cacheKey, data);
+    return data;
+  }
+
+  /// Ensures the campus-wide classroom catalog (ALL rooms) is populated for search.
+  Future<void> ensureAllRoomsCatalogLoaded({bool forceRefresh = false}) async {
+    if (_isDemoMode) return;
+    if (_catalogFetchedThisSession && !forceRefresh && _allRoomsCatalog.isNotEmpty) {
+      return;
+    }
+    try {
+      final all = await client.fetchAllRoomsCatalog(
+        xnm: _selectedTerm.xnm,
+        xqm: _selectedTerm.xqm,
+      );
+      if (all.isNotEmpty) {
+        _allRoomsCatalog = await cache.mergeAllRoomsCatalog(all);
+        _catalogFetchedThisSession = true;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  // Second Class (中青二课) & Campus Card actions
+  Future<void> saveZq2keSession({
+    required String token,
+    required Map<String, dynamic> localStorage,
+  }) async {
+    _zq2keToken = token;
+    _secondClassError = null;
+    await vault.saveZq2keSession(token: token, localStorage: localStorage);
+    notifyListeners();
+    await syncSecondClass();
+  }
+
+  Future<void> syncSecondClass() async {
+    if (_isDemoMode) {
+      _secondClass = DemoDataFactory.secondClass();
+      _markSynced();
+      notifyListeners();
+      return;
+    }
+    final token = _zq2keToken ?? await vault.loadZq2keToken();
+    if (token == null || token.isEmpty) return;
+
+    _loadingSecondClass = true;
+    _secondClassError = null;
+    notifyListeners();
+
+    try {
+      final storage = await vault.loadZq2keStorage();
+      final stuNo = Zq2keClient.extractStudentNoFromStorage(storage);
+      final data = await zq2keClient.fetchDashboard(
+        token,
+        studentNoHint: stuNo.isNotEmpty ? stuNo : (_profile?.studentId ?? ''),
+      );
+      _secondClass = data;
+      await cache.saveSecondClass(data);
+      _markSynced();
+    } on Zq2keAuthExpiredException catch (e) {
+      _secondClassError = e.message;
+    } catch (e) {
+      _secondClassError = '二课数据同步失败';
+    } finally {
+      _loadingSecondClass = false;
+      notifyListeners();
+    }
+  }
+
+  /// Live-fetches credit source records for a specific 中青二课 category (`必修`/`选修` or child).
+  Future<List<SecondClassRecord>?> fetchSecondClassCategoryRecords({
+    required String categoryId,
+    int? bizType,
+  }) async {
+    if (_isDemoMode || categoryId.trim().isEmpty) return null;
+    final token = _zq2keToken ?? await vault.loadZq2keToken();
+    if (token == null || token.isEmpty) return null;
+    try {
+      return await zq2keClient.fetchCategoryRecords(
+        token,
+        categoryId: categoryId,
+        bizType: bizType,
+      );
+    } on Zq2keAuthExpiredException catch (e) {
+      _secondClassError = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Set<String> get _activeCalendarPaths => _schoolCalendars
+      .map((c) => c.localImagePath)
+      .where((p) => p.isNotEmpty)
+      .toSet();
+
+  Set<String> get _activeCetPaths => {
+        for (final s in _cetData.scores) ...[
+          if (s.reportImagePath.isNotEmpty) s.reportImagePath,
+          if (s.reportPdfPath.isNotEmpty) s.reportPdfPath,
+        ],
+      };
+
+  /// Merges scraped CET-4/CET-6 historical scores & exam arrangements and persists offline.
+  Future<void> mergeCetData({
+    List<CetScoreRecord>? scores,
+    List<CetExamSchedule>? exams,
+  }) async {
+    _cetData = _cetData.mergeWith(
+      incomingScores: scores,
+      incomingExams: exams,
+    );
+    await cache.saveCetData(_cetData);
+    unawaited(
+      cache.pruneOrphanFiles(
+        subdirName: 'cet_reports',
+        activePaths: _activeCetPaths,
+      ),
+    );
+    _markSynced();
+    _safeNotify();
+  }
+
+  Future<void> updateCetScoreRecord(CetScoreRecord updated) async {
+    _cetData = _cetData.updateScoreRecord(updated);
+    await cache.saveCetData(_cetData);
+    unawaited(
+      cache.pruneOrphanFiles(
+        subdirName: 'cet_reports',
+        activePaths: _activeCetPaths,
+      ),
+    );
+    _safeNotify();
+  }
+
+  /// Incrementally scrapes `https://jiaowu.hbwe.edu.cn/xl.htm` and caches any
+  /// newly published school calendar images locally on disk.
+  Future<int> syncSchoolCalendars({bool force = false}) async {
+    if (_isDemoMode) return 0;
+    if (_loadingCalendars) return 0;
+
+    _loadingCalendars = true;
+    _calendarsError = null;
+    notifyListeners();
+
+    try {
+      final result = await calendarService.syncCalendars(
+        existing: _schoolCalendars,
+        allowBadCert: _allowBadCert,
+      );
+      _schoolCalendars = result.items;
+      await cache.saveSchoolCalendars(_schoolCalendars);
+      unawaited(
+        cache.pruneOrphanFiles(
+          subdirName: 'school_calendars',
+          activePaths: _activeCalendarPaths,
+        ),
+      );
+      if (_schoolCalendars.isEmpty && force) {
+        _calendarsError = '未在官网解析到校历图片，可点「官网网页抓取」';
+      }
+      return result.newlyAdded;
+    } catch (_) {
+      if (force || _schoolCalendars.isEmpty) {
+        _calendarsError = '校历获取失败，可点「官网网页抓取」';
+      }
+      return 0;
+    } finally {
+      _loadingCalendars = false;
+      notifyListeners();
+    }
+  }
+
+  /// Saves a school calendar image captured from the WebView crawler/fallback.
+  Future<bool> saveCapturedSchoolCalendarImage({
+    required List<int> bytes,
+    required String title,
+    required String articleUrl,
+    required String imageUrl,
+    String academicYearHint = '',
+    String semesterHint = '',
+    int domIndex = 0,
+  }) async {
+    final item = await calendarService.saveCapturedImageBytes(
+      bytes: bytes,
+      title: title,
+      articleUrl: articleUrl,
+      imageUrl: imageUrl,
+      academicYearHint: academicYearHint,
+      semesterHint: semesterHint,
+      domIndex: domIndex,
+    );
+    if (item == null) return false;
+    final list = List<SchoolCalendarItem>.from(_schoolCalendars)..add(item);
+    _schoolCalendars = SchoolCalendarService.deduplicateCalendars(list);
+    _calendarsError = null;
+    await cache.saveSchoolCalendars(_schoolCalendars);
+    unawaited(
+      cache.pruneOrphanFiles(
+        subdirName: 'school_calendars',
+        activePaths: _activeCalendarPaths,
+      ),
+    );
+    _safeNotify();
+    return true;
+  }
+
+  // Schedule & UI Customization actions (custom presets persist across season switches!)
+  Future<void> switchSeason(ScheduleSeason season) async {
+    if (season == ScheduleSeason.custom) {
+      if (_scheduleConfig.customPresets.isNotEmpty) {
+        _scheduleConfig = _scheduleConfig
+            .activateCustomPreset(_scheduleConfig.customPresets.first.id);
+      }
+    } else {
+      _scheduleConfig = _scheduleConfig.switchToBuiltIn(season);
+    }
+    await vault.setScheduleConfig(_scheduleConfig);
+    notifyListeners();
+  }
+
+  Future<void> activateCustomPreset(String presetId) async {
+    _scheduleConfig = _scheduleConfig.activateCustomPreset(presetId);
+    await vault.setScheduleConfig(_scheduleConfig);
+    notifyListeners();
+  }
+
+  Future<void> saveCustomPreset({
+    String? id,
+    required String name,
+    required List<ClassPeriodTime> periods,
+  }) async {
+    _scheduleConfig = _scheduleConfig.upsertCustomPreset(
+      id: id,
+      name: name,
+      periods: periods,
+    );
+    await vault.setScheduleConfig(_scheduleConfig);
+    notifyListeners();
+  }
+
+  Future<void> deleteCustomPreset(String presetId) async {
+    _scheduleConfig = _scheduleConfig.deleteCustomPreset(presetId);
+    await vault.setScheduleConfig(_scheduleConfig);
+    notifyListeners();
+  }
+
+  Future<void> saveCustomSchedule(List<ClassPeriodTime> periods) async {
+    final activePreset = _scheduleConfig.activeCustomPreset;
+    await saveCustomPreset(
+      id: activePreset?.id,
+      name: activePreset?.name ??
+          '自定义${_scheduleConfig.customPresets.length + 1}',
+      periods: periods,
+    );
+  }
+
+  Future<void> updateUiPreferences(UiPreferences next) async {
+    _uiPrefs = next;
+    await vault.setUiPreferences(next);
+    notifyListeners();
+  }
+
+  // Server & Security actions
+  Future<void> updateServerConfig({
+    required String baseUrl,
+    required bool allowBadCert,
+  }) async {
+    await vault.setBaseUrl(baseUrl);
+    await vault.setAllowBadCert(allowBadCert);
+    _baseUrl = await vault.getBaseUrl();
+    _allowBadCert = allowBadCert;
+    await client.updateConfig(baseUrl: _baseUrl, allowBadCert: _allowBadCert);
+    notifyListeners();
+  }
+
+  Future<void> updateTermStartDate(DateTime date) async {
+    await vault.setTermStartMonday(date);
+    _termStartMonday = await vault.getTermStartMonday();
+    notifyListeners();
+  }
+
+  /// Toggles silent auto-relogin WITHOUT deleting saved encrypted credentials
+  /// (so switching off and back on preserves seamless recovery; only explicit
+  /// logout clears credentials). Returns `true` if saved credentials are present.
+  Future<bool> setAutoLoginEnabled(bool enabled) async {
+    _autoLoginEnabled = enabled;
+    await vault.setAutoLogin(enabled);
+    if (enabled) {
+      _savedCredentials = await vault.loadCredentials();
+      await vault.clearLastAutoReloginDate();
+      client.resetDailyAutoReloginMemory();
+    }
+    _safeNotify();
+    return _savedCredentials != null && _savedCredentials!.isComplete;
+  }
+
+  Future<int> computeClearableCacheBytes() => cache.computeClearableCacheBytes(
+        activeCalendarPaths: _activeCalendarPaths,
+        activeCetPaths: _activeCetPaths,
+      );
+
+  /// Safely clears temporary caches (empty rooms, venue schedules, WebView cache,
+  /// and unreferenced orphan files) while keeping login, timetable, CET, and calendars.
+  Future<void> clearTemporaryCache() async {
+    await cache.clearTemporaryCache(
+      activeCalendarPaths: _activeCalendarPaths,
+      activeCetPaths: _activeCetPaths,
+    );
+    _allRoomsCatalog = const [];
+    _catalogFetchedThisSession = false;
+    _safeNotify();
+  }
+
+  Future<void> clearLocalCache() async {
+    await cache.clearAllCache();
+    _safeNotify();
+  }
+
+  Future<void> logout({bool clearCredentials = true}) async {
+    await client.clearCookies();
+    await vault.clearLastAutoReloginDate();
+    client.resetDailyAutoReloginMemory();
+    if (clearCredentials) {
+      await vault.clearCredentials();
+      _savedCredentials = null;
+    }
+    await cache.clearAllCache();
+    _isAuthenticated = false;
+    _isDemoMode = false;
+    _profile = null;
+    _timetable = null;
+    _grades = const [];
+    _exams = const [];
+    _cetData = const CetData();
+    _emptyRooms = const [];
+    _syncPhase = SyncPhase.idle;
+    _syncMessage = null;
+    _pendingCaptcha = null;
+    notifyListeners();
+  }
+}

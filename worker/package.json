@@ -1,0 +1,18 @@
+{
+  "name": "shuichi-pool-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight privacy-first Cloudflare Worker + D1 SQLite backend for Shuichi (水池 / Pool)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply shuichi-pool-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply shuichi-pool-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.172.1"
+  }
+}

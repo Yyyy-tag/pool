@@ -1,0 +1,28 @@
+name = "shuichi-pool-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Optional: uncomment and bind your own domain so users in China do not hit
+# *.workers.dev DNS/SNI throttling (strongly recommended for production).
+# routes = [
+#   { pattern = "api.yourdomain.com", custom_domain = true }
+# ]
+
+[vars]
+GITHUB_REPO = "Yyyy-tag/pool"
+# Optional mirror prefix for GitHub release APK downloads in Mainland China, e.g. "https://ghfast.top/"
+DOWNLOAD_MIRROR_PREFIX = ""
+# Expose aggregate-only counts (total installs / DAU / 7d active) on GET /api/v1/stats/public
+ENABLE_PUBLIC_STATS = "false"
+
+# Run `npx wrangler d1 create shuichi-pool-db` and replace `database_id` below.
+[[d1_databases]]
+binding = "DB"
+database_name = "shuichi-pool-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Daily maintenance at 03:15 UTC (11:15 Beijing Time): prune stale rate-limit windows.
+[triggers]
+crons = ["15 3 * * *"]

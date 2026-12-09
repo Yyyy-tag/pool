@@ -1,0 +1,603 @@
+import { createGitHubIssueForFeedback, fetchLatestGitHubRelease } from './github';
+import type {
+  AnnouncementPayload,
+  BootstrapResponse,
+  Env,
+  FeedbackBody,
+  PingBody,
+  ReleasePayload,
+} from './types';
+import {
+  beijingDay,
+  beijingDayOffset,
+  buildMirrorUrl,
+  checkRateLimit,
+  clampString,
+  CORS_HEADERS,
+  errorResponse,
+  hashClientIp,
+  isAuthorizedAdmin,
+  isValidInstallId,
+  isValidVersion,
+  jsonResponse,
+  normalizeFeedbackCategory,
+  normalizePlatform,
+  parseIntSafe,
+  readJsonBody,
+  sanitizeDiagnostics,
+} from './utils';
+
+interface ReleaseRow {
+  version: string;
+  build_number: number;
+  notes: string;
+  download_url: string;
+  mirror_url: string;
+  min_supported_build: number;
+  force_update: number;
+  published_at: string;
+}
+
+interface AnnouncementRow {
+  id: string;
+  title: string;
+  body: string;
+  level: string;
+  link_url: string;
+  created_at: string;
+}
+
+async function handleHealth(env: Env): Promise<Response> {
+  const probe = await env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>();
+  return jsonResponse({
+    ok: probe?.ok === 1,
+    service: 'shuichi-pool-api',
+    day: beijingDay(),
+    serverTime: new Date().toISOString(),
+  });
+}
+
+async function handleBootstrap(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const clientBuild = parseIntSafe(url.searchParams.get('build'), 0, 0, 999999);
+  const nowIso = new Date().toISOString();
+
+  // 1. Resolve latest release: prefer D1 managed release, fall back to cached GitHub Releases.
+  let latestRelease: ReleasePayload | null = null;
+  const managed = await env.DB.prepare(
+    `SELECT version, build_number, notes, download_url, mirror_url,
+            min_supported_build, force_update, published_at
+       FROM releases
+      WHERE is_active = 1
+      ORDER BY build_number DESC, published_at DESC
+      LIMIT 1`,
+  ).first<ReleaseRow>();
+
+  if (managed) {
+    const repo = (env.GITHUB_REPO ?? 'Yyyy-tag/pool').trim();
+    latestRelease = {
+      version: managed.version.replace(/^[vV]/, ''),
+      buildNumber: managed.build_number,
+      notes: managed.notes,
+      downloadUrl: managed.download_url,
+      mirrorUrl:
+        managed.mirror_url ||
+        buildMirrorUrl(managed.download_url, env.DOWNLOAD_MIRROR_PREFIX ?? ''),
+      htmlUrl: `https://github.com/${repo}/releases`,
+      minSupportedBuild: managed.min_supported_build,
+      forceUpdate:
+        managed.force_update === 1 ||
+        (clientBuild > 0 && managed.min_supported_build > 0 && clientBuild < managed.min_supported_build),
+      publishedAt: managed.published_at,
+      source: 'd1',
+    };
+  } else {
+    latestRelease = await fetchLatestGitHubRelease(env);
+  }
+
+  // 2. Resolve active announcement applicable to current time & build range.
+  const annRow = await env.DB.prepare(
+    `SELECT id, title, body, level, link_url, created_at
+       FROM announcements
+      WHERE is_active = 1
+        AND (starts_at = '' OR starts_at <= ?1)
+        AND (ends_at = '' OR ends_at >= ?1)
+        AND (?2 = 0 OR (min_build <= ?2 AND max_build >= ?2))
+      ORDER BY created_at DESC
+      LIMIT 1`,
+  )
+    .bind(nowIso, clientBuild)
+    .first<AnnouncementRow>();
+
+  const announcement: AnnouncementPayload | null = annRow
+    ? {
+        id: annRow.id,
+        title: annRow.title,
+        body: annRow.body,
+        level: annRow.level === 'warn' ? 'warn' : 'info',
+        linkUrl: annRow.link_url,
+        createdAt: annRow.created_at,
+      }
+    : null;
+
+  // 3. Read-only global remote config (e.g. recommended term_start_monday).
+  const cfgRes = await env.DB.prepare('SELECT key, value FROM remote_config').all<{
+    key: string;
+    value: string;
+  }>();
+  const remoteConfig: Record<string, string> = {};
+  for (const row of cfgRes.results ?? []) {
+    remoteConfig[row.key] = row.value;
+  }
+
+  const body: BootstrapResponse = {
+    ok: true,
+    serverTime: nowIso,
+    latestRelease,
+    announcement,
+    remoteConfig,
+  };
+  return jsonResponse(body, 200, { 'Cache-Control': 'public, max-age=180' });
+}
+
+async function handlePing(request: Request, env: Env): Promise<Response> {
+  const salt = env.RATE_LIMIT_SALT || 'shuichi-default-salt';
+  const ipHash = await hashClientIp(request, salt);
+  const allowed = await checkRateLimit(env.DB, `ping:${ipHash}`, 30, 3600);
+  if (!allowed) {
+    return errorResponse(429, 'RATE_LIMITED', 'Too many requests');
+  }
+
+  const body = await readJsonBody<PingBody>(request, 4096);
+  if (!body) {
+    return errorResponse(400, 'INVALID_JSON', 'Invalid JSON body');
+  }
+
+  const installId = clampString(body.installId, 64);
+  const appVersion = clampString(body.appVersion, 32).replace(/^[vV]/, '');
+  const buildNumber = parseIntSafe(body.buildNumber, 0, 0, 999999);
+  const platform = normalizePlatform(body.platform);
+  const osVersion = clampString(body.osVersion, 48);
+
+  if (!isValidInstallId(installId)) {
+    return errorResponse(400, 'INVALID_INSTALL_ID', 'installId must be 12-64 url-safe characters');
+  }
+  if (!isValidVersion(appVersion)) {
+    return errorResponse(400, 'INVALID_VERSION', 'Invalid appVersion format');
+  }
+
+  const nowIso = new Date().toISOString();
+  const day = beijingDay();
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO installs (
+         install_id, platform, first_version, last_version,
+         last_build, os_version, first_seen_at, last_seen_at, total_pings
+       )
+       VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?6, 1)
+       ON CONFLICT(install_id) DO UPDATE SET
+         platform = excluded.platform,
+         last_version = excluded.last_version,
+         last_build = excluded.last_build,
+         os_version = CASE WHEN excluded.os_version != '' THEN excluded.os_version ELSE installs.os_version END,
+         last_seen_at = excluded.last_seen_at,
+         total_pings = installs.total_pings + 1`,
+    ).bind(installId, platform, appVersion, buildNumber, osVersion, nowIso),
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO daily_active (day, install_id, app_version, build_number, platform, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+    ).bind(day, installId, appVersion, buildNumber, platform, nowIso),
+  ]);
+
+  return jsonResponse({ ok: true, day });
+}
+
+async function handleFeedback(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const salt = env.RATE_LIMIT_SALT || 'shuichi-default-salt';
+  const ipHash = await hashClientIp(request, salt);
+  const allowed = await checkRateLimit(env.DB, `feedback:${ipHash}`, 5, 3600);
+  if (!allowed) {
+    return errorResponse(429, 'RATE_LIMITED', '提交过于频繁，请稍后再试');
+  }
+
+  const body = await readJsonBody<FeedbackBody>(request, 32 * 1024);
+  if (!body) {
+    return errorResponse(400, 'INVALID_JSON', 'Invalid JSON body');
+  }
+
+  const category = normalizeFeedbackCategory(body.category);
+  const content = clampString(body.content, 2000);
+  const contact = clampString(body.contact, 120);
+  const appVersion = clampString(body.appVersion, 32).replace(/^[vV]/, '');
+  const buildNumber = parseIntSafe(body.buildNumber, 0, 0, 999999);
+  const platform = normalizePlatform(body.platform);
+  const diagnostics = sanitizeDiagnostics(clampString(body.diagnostics, 10000));
+  const installId = clampString(body.installId, 64);
+
+  if (content.length < 4) {
+    return errorResponse(400, 'CONTENT_TOO_SHORT', '请至少输入 4 个字的反馈说明');
+  }
+
+  const nowIso = new Date().toISOString();
+  const inserted = await env.DB.prepare(
+    `INSERT INTO feedbacks (
+       category, content, contact, app_version, build_number,
+       platform, diagnostics, install_id, ip_hash, status, created_at
+     )
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10)
+     RETURNING id`,
+  )
+    .bind(
+      category,
+      content,
+      contact,
+      appVersion,
+      buildNumber,
+      platform,
+      diagnostics,
+      isValidInstallId(installId) ? installId : '',
+      ipHash,
+      nowIso,
+    )
+    .first<{ id: number }>();
+
+  const feedbackId = inserted?.id ?? 0;
+
+  // Optionally forward to GitHub Issues asynchronously so response stays fast.
+  if (feedbackId > 0 && env.GITHUB_TOKEN && env.GITHUB_TOKEN.trim().length > 0) {
+    ctx.waitUntil(
+      (async () => {
+        const issueUrl = await createGitHubIssueForFeedback(env, {
+          feedbackId,
+          category,
+          content,
+          contact,
+          appVersion,
+          buildNumber,
+          platform,
+          diagnostics,
+        });
+        if (issueUrl) {
+          await env.DB.prepare('UPDATE feedbacks SET github_issue_url = ?1 WHERE id = ?2')
+            .bind(issueUrl, feedbackId)
+            .run();
+        }
+      })(),
+    );
+  }
+
+  return jsonResponse({ ok: true, id: feedbackId }, 201);
+}
+
+async function handlePublicStats(env: Env): Promise<Response> {
+  if ((env.ENABLE_PUBLIC_STATS ?? 'false').toLowerCase() !== 'true') {
+    return errorResponse(403, 'DISABLED', 'Public stats endpoint is disabled');
+  }
+  const today = beijingDay();
+  const day7 = beijingDayOffset(-6);
+
+  const [totalRow, dauRow, wauRow] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS c FROM installs').first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM daily_active WHERE day = ?1')
+      .bind(today)
+      .first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(DISTINCT install_id) AS c FROM daily_active WHERE day >= ?1')
+      .bind(day7)
+      .first<{ c: number }>(),
+  ]);
+
+  return jsonResponse(
+    {
+      ok: true,
+      day: today,
+      totalInstalls: totalRow?.c ?? 0,
+      dau: dauRow?.c ?? 0,
+      wau: wauRow?.c ?? 0,
+    },
+    200,
+    { 'Cache-Control': 'public, max-age=300' },
+  );
+}
+
+async function handleAdminStats(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const days = parseIntSafe(url.searchParams.get('days'), 30, 1, 180);
+  const today = beijingDay();
+  const yesterday = beijingDayOffset(-1);
+  const day7 = beijingDayOffset(-6);
+  const day30 = beijingDayOffset(-29);
+  const trendStart = beijingDayOffset(-(days - 1));
+
+  const [
+    totalInstalls,
+    todayDau,
+    yesterdayDau,
+    wau,
+    mau,
+    openFeedbacks,
+    versions,
+    platforms,
+    dailyTrend,
+  ] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS c FROM installs').first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM daily_active WHERE day = ?1')
+      .bind(today)
+      .first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM daily_active WHERE day = ?1')
+      .bind(yesterday)
+      .first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(DISTINCT install_id) AS c FROM daily_active WHERE day >= ?1')
+      .bind(day7)
+      .first<{ c: number }>(),
+    env.DB.prepare('SELECT COUNT(DISTINCT install_id) AS c FROM daily_active WHERE day >= ?1')
+      .bind(day30)
+      .first<{ c: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM feedbacks WHERE status = 'open'").first<{
+      c: number;
+    }>(),
+    env.DB.prepare(
+      `SELECT last_version AS version, COUNT(*) AS count
+         FROM installs
+        GROUP BY last_version
+        ORDER BY count DESC
+        LIMIT 20`,
+    ).all<{ version: string; count: number }>(),
+    env.DB.prepare(
+      `SELECT platform, COUNT(*) AS count
+         FROM installs
+        GROUP BY platform
+        ORDER BY count DESC`,
+    ).all<{ platform: string; count: number }>(),
+    env.DB.prepare(
+      `SELECT day, COUNT(*) AS dau
+         FROM daily_active
+        WHERE day >= ?1
+        GROUP BY day
+        ORDER BY day ASC`,
+    )
+      .bind(trendStart)
+      .all<{ day: string; dau: number }>(),
+  ]);
+
+  return jsonResponse({
+    ok: true,
+    day: today,
+    summary: {
+      totalInstalls: totalInstalls?.c ?? 0,
+      todayDau: todayDau?.c ?? 0,
+      yesterdayDau: yesterdayDau?.c ?? 0,
+      wau: wau?.c ?? 0,
+      mau: mau?.c ?? 0,
+      openFeedbacks: openFeedbacks?.c ?? 0,
+    },
+    versions: versions.results ?? [],
+    platforms: platforms.results ?? [],
+    dailyTrend: dailyTrend.results ?? [],
+  });
+}
+
+async function handleAdminListFeedbacks(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const status = clampString(url.searchParams.get('status') ?? 'open', 16);
+  const limit = parseIntSafe(url.searchParams.get('limit'), 50, 1, 200);
+
+  const query =
+    status === 'all'
+      ? env.DB.prepare(
+          `SELECT id, category, content, contact, app_version, build_number,
+                  platform, diagnostics, github_issue_url, status, created_at
+             FROM feedbacks
+            ORDER BY created_at DESC
+            LIMIT ?1`,
+        ).bind(limit)
+      : env.DB.prepare(
+          `SELECT id, category, content, contact, app_version, build_number,
+                  platform, diagnostics, github_issue_url, status, created_at
+             FROM feedbacks
+            WHERE status = ?1
+            ORDER BY created_at DESC
+            LIMIT ?2`,
+        ).bind(status, limit);
+
+  const res = await query.all();
+  return jsonResponse({ ok: true, items: res.results ?? [] });
+}
+
+async function handleAdminPatchFeedback(
+  id: number,
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonBody<{ status?: unknown }>(request, 1024);
+  const status = clampString(body?.status, 16);
+  if (!['open', 'resolved', 'ignored'].includes(status)) {
+    return errorResponse(400, 'INVALID_STATUS', 'status must be open, resolved, or ignored');
+  }
+  await env.DB.prepare('UPDATE feedbacks SET status = ?1 WHERE id = ?2')
+    .bind(status, id)
+    .run();
+  return jsonResponse({ ok: true, id, status });
+}
+
+async function handleAdminUpsertRelease(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<Record<string, unknown>>(request, 16 * 1024);
+  if (!body) return errorResponse(400, 'INVALID_JSON', 'Invalid JSON body');
+
+  const version = clampString(body.version, 32).replace(/^[vV]/, '');
+  const downloadUrl = clampString(body.downloadUrl, 512);
+  if (!isValidVersion(version) || !downloadUrl.startsWith('https://')) {
+    return errorResponse(400, 'INVALID_RELEASE', 'version and https downloadUrl are required');
+  }
+
+  const buildNumber = parseIntSafe(body.buildNumber, 0, 0, 999999);
+  const notes = clampString(body.notes, 4000);
+  const mirrorUrl = clampString(body.mirrorUrl, 512);
+  const minSupportedBuild = parseIntSafe(body.minSupportedBuild, 0, 0, 999999);
+  const forceUpdate = body.forceUpdate === true ? 1 : 0;
+  const isActive = body.isActive === false ? 0 : 1;
+  const publishedAt = clampString(body.publishedAt, 64) || new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO releases (
+       version, build_number, notes, download_url, mirror_url,
+       min_supported_build, force_update, published_at, is_active
+     )
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+     ON CONFLICT(version) DO UPDATE SET
+       build_number = excluded.build_number,
+       notes = excluded.notes,
+       download_url = excluded.download_url,
+       mirror_url = excluded.mirror_url,
+       min_supported_build = excluded.min_supported_build,
+       force_update = excluded.force_update,
+       published_at = excluded.published_at,
+       is_active = excluded.is_active`,
+  )
+    .bind(
+      version,
+      buildNumber,
+      notes,
+      downloadUrl,
+      mirrorUrl,
+      minSupportedBuild,
+      forceUpdate,
+      publishedAt,
+      isActive,
+    )
+    .run();
+
+  return jsonResponse({ ok: true, version });
+}
+
+async function handleAdminUpsertAnnouncement(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<Record<string, unknown>>(request, 8 * 1024);
+  if (!body) return errorResponse(400, 'INVALID_JSON', 'Invalid JSON body');
+
+  const id = clampString(body.id, 64) || `ann_${Date.now()}`;
+  const title = clampString(body.title, 120);
+  if (!title) return errorResponse(400, 'INVALID_TITLE', 'title is required');
+
+  const content = clampString(body.body, 1000);
+  const level = clampString(body.level, 16) === 'warn' ? 'warn' : 'info';
+  const minBuild = parseIntSafe(body.minBuild, 0, 0, 999999);
+  const maxBuild = parseIntSafe(body.maxBuild, 999999, 0, 999999);
+  const linkUrl = clampString(body.linkUrl, 512);
+  const startsAt = clampString(body.startsAt, 64);
+  const endsAt = clampString(body.endsAt, 64);
+  const isActive = body.isActive === false ? 0 : 1;
+  const createdAt = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO announcements (
+       id, title, body, level, min_build, max_build,
+       link_url, starts_at, ends_at, is_active, created_at
+     )
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+     ON CONFLICT(id) DO UPDATE SET
+       title = excluded.title,
+       body = excluded.body,
+       level = excluded.level,
+       min_build = excluded.min_build,
+       max_build = excluded.max_build,
+       link_url = excluded.link_url,
+       starts_at = excluded.starts_at,
+       ends_at = excluded.ends_at,
+       is_active = excluded.is_active`,
+  )
+    .bind(id, title, content, level, minBuild, maxBuild, linkUrl, startsAt, endsAt, isActive, createdAt)
+    .run();
+
+  return jsonResponse({ ok: true, id, isActive: isActive === 1 });
+}
+
+async function handleAdminUpsertConfig(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<{ key?: unknown; value?: unknown }>(request, 4096);
+  const key = clampString(body?.key, 64);
+  const value = clampString(body?.value, 512);
+  if (!key || !/^[a-zA-Z0-9_.-]+$/.test(key)) {
+    return errorResponse(400, 'INVALID_KEY', 'Invalid config key');
+  }
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO remote_config (key, value, updated_at)
+     VALUES (?1, ?2, ?3)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  )
+    .bind(key, value, nowIso)
+    .run();
+  return jsonResponse({ ok: true, key, value });
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    try {
+      // Public API routes
+      if (request.method === 'GET' && (path === '/' || path === '/api/v1/health')) {
+        return await handleHealth(env);
+      }
+      if (request.method === 'GET' && path === '/api/v1/bootstrap') {
+        return await handleBootstrap(request, env);
+      }
+      if (request.method === 'POST' && path === '/api/v1/ping') {
+        return await handlePing(request, env);
+      }
+      if (request.method === 'POST' && path === '/api/v1/feedback') {
+        return await handleFeedback(request, env, ctx);
+      }
+      if (request.method === 'GET' && path === '/api/v1/stats/public') {
+        return await handlePublicStats(env);
+      }
+
+      // Admin API routes
+      if (path.startsWith('/api/v1/admin/')) {
+        if (!isAuthorizedAdmin(request, env)) {
+          return errorResponse(401, 'UNAUTHORIZED', 'Valid admin bearer token required');
+        }
+        if (request.method === 'GET' && path === '/api/v1/admin/stats') {
+          return await handleAdminStats(request, env);
+        }
+        if (request.method === 'GET' && path === '/api/v1/admin/feedbacks') {
+          return await handleAdminListFeedbacks(request, env);
+        }
+        const patchMatch = path.match(/^\/api\/v1\/admin\/feedbacks\/(\d+)$/);
+        if (request.method === 'PATCH' && patchMatch) {
+          return await handleAdminPatchFeedback(Number.parseInt(patchMatch[1], 10), request, env);
+        }
+        if (request.method === 'POST' && path === '/api/v1/admin/releases') {
+          return await handleAdminUpsertRelease(request, env);
+        }
+        if (request.method === 'POST' && path === '/api/v1/admin/announcements') {
+          return await handleAdminUpsertAnnouncement(request, env);
+        }
+        if (request.method === 'PUT' && path === '/api/v1/admin/config') {
+          return await handleAdminUpsertConfig(request, env);
+        }
+      }
+
+      return errorResponse(404, 'NOT_FOUND', `Route not found: ${request.method} ${path}`);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Internal server error';
+      return errorResponse(500, 'INTERNAL_ERROR', detail);
+    }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    // Prune rate-limit windows older than 24 hours so D1 storage stays minimal.
+    const cutoff = Math.floor(Date.now() / 1000) - 86400;
+    await env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?1')
+      .bind(cutoff)
+      .run();
+  },
+} satisfies ExportedHandler<Env>;

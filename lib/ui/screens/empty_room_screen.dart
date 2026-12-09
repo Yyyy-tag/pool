@@ -1,0 +1,1600 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/constants.dart';
+import '../../models/models.dart';
+import '../../state/app_controller.dart';
+import '../widgets/room_detail_sheet.dart';
+import '../widgets/shuichi_hub_button.dart';
+import '../widgets/shuichi_refresh_wrapper.dart';
+import 'timetable_screen.dart';
+
+sealed class _RoomListEntry {
+  const _RoomListEntry();
+}
+
+class _BuildingHeaderEntry extends _RoomListEntry {
+  final String key;
+  final String title;
+  final int count;
+  final Color accent;
+  const _BuildingHeaderEntry({
+    required this.key,
+    required this.title,
+    required this.count,
+    required this.accent,
+  });
+}
+
+class _WingSectionEntry extends _RoomListEntry {
+  final String wingId;
+  final String label;
+  final List<EmptyRoomItem> rooms;
+  final Color accent;
+  const _WingSectionEntry({
+    required this.wingId,
+    required this.label,
+    required this.rooms,
+    required this.accent,
+  });
+}
+
+/// High-performance Empty Classroom screen:
+/// - Header + Swipeable Weekday row + Wider Left Period Rail aligned with Timetable
+/// - Swiping weeks updates the weekday bar & closest-day month WITHOUT mutating
+///   empty classrooms until the user taps a specific date
+/// - Smooth AnimatedSize + AnimatedRotation expand/collapse for wings & floors
+/// - Sequential prefix-first search across ALL campus rooms (e.g. "4" -> 4号楼A/B/C first,
+///   "4b4" -> 4号楼B栋4层 first).
+class EmptyRoomScreen extends StatefulWidget {
+  final AppController controller;
+
+  const EmptyRoomScreen({super.key, required this.controller});
+
+  @override
+  State<EmptyRoomScreen> createState() => _EmptyRoomScreenState();
+}
+
+class _EmptyRoomScreenState extends State<EmptyRoomScreen>
+    with WidgetsBindingObserver {
+  static const int _totalWeeks = 20;
+  static const double _leftRailWidth = 64.0;
+
+  // Selected date (controls queried empty classrooms) vs browsed week (weekday PageView)
+  late int _selectedWeek;
+  late int _selectedDayOfWeek;
+  late int _browsedWeek;
+  late PageController _weekdayPageController;
+  late Set<int> _selectedPeriods;
+  bool _isNowPresetActive = true;
+
+  // Wings default COLLAPSED; floors inside expanded wings default EXPANDED
+  final Set<String> _expandedWings = {};
+  final Set<String> _collapsedFloors = {};
+
+  // Search state + keyboard auto-dismiss tracking
+  bool _searchVisible = false;
+  bool _keyboardWasVisible = false;
+  bool _openingRoomSheet = false;
+  final _keywordCtrl = TextEditingController();
+  final _searchFocusNode = FocusNode();
+  Timer? _debounce;
+
+  static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
+  static const _periodBlocks = [
+    (periods: [1, 2], weight: 2.0),
+    (periods: [3, 4], weight: 2.0),
+    (periods: [5], weight: ScheduleGridMetrics.noonRowWeight),
+    (periods: [6, 7], weight: 2.0),
+    (periods: [8, 9], weight: 2.0),
+    (periods: [10, 11], weight: 2.0),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final now = DateTime.now();
+    _selectedWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
+    _selectedDayOfWeek = now.weekday;
+    _browsedWeek = _selectedWeek;
+    _weekdayPageController = PageController(initialPage: _browsedWeek - 1);
+    _selectedPeriods =
+        widget.controller.scheduleConfig.currentPeriodBlock(now).toSet();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _runQuery(forceRefresh: false);
+      widget.controller.ensureAllRoomsCatalogLoaded();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _debounce?.cancel();
+    _weekdayPageController.dispose();
+    _keywordCtrl.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!_searchVisible || _openingRoomSheet) return;
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    if (view == null) return;
+    final bottomInset = view.viewInsets.bottom / view.devicePixelRatio;
+    if (bottomInset > 60) {
+      _keyboardWasVisible = true;
+    } else if (_keyboardWasVisible && bottomInset == 0) {
+      _keyboardWasVisible = false;
+      // Only auto-dismiss search when the input is EMPTY!
+      // When the user has typed a query (e.g. hit keyboard Search key or browsed a room),
+      // hiding the keyboard MUST keep search results open so they can tap or edit freely.
+      if (mounted && _keywordCtrl.text.trim().isEmpty) {
+        setState(() {
+          _searchVisible = false;
+          _keywordCtrl.clear();
+        });
+      }
+    }
+  }
+
+  void _openSearch() {
+    setState(() {
+      _searchVisible = true;
+      _keyboardWasVisible = false;
+    });
+    widget.controller.ensureAllRoomsCatalogLoaded();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocusNode.requestFocus();
+    });
+  }
+
+  void _closeSearch() {
+    _searchFocusNode.unfocus();
+    setState(() {
+      _searchVisible = false;
+      _keyboardWasVisible = false;
+      _keywordCtrl.clear();
+    });
+  }
+
+  DateTime _dateFor(int week, int dayOfWeek) {
+    final start = widget.controller.termStartMonday;
+    return start.add(Duration(days: (week - 1) * 7 + (dayOfWeek - 1)));
+  }
+
+  void _jumpBrowsedWeek(int week) {
+    final clamped = week.clamp(1, _totalWeeks);
+    setState(() => _browsedWeek = clamped);
+    if (_weekdayPageController.hasClients) {
+      _weekdayPageController.animateToPage(
+        clamped - 1,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _scheduleAutoQuery({bool forceRefresh = false}) {
+    _debounce?.cancel();
+    if (_selectedPeriods.isEmpty) return;
+    _debounce = Timer(const Duration(milliseconds: 130), () {
+      if (mounted) _runQuery(forceRefresh: forceRefresh);
+    });
+  }
+
+  Future<void> _runQuery({bool forceRefresh = false}) async {
+    if (_selectedPeriods.isEmpty) return;
+    final term = widget.controller.selectedTerm;
+    await widget.controller.queryEmptyRooms(
+      EmptyRoomQuery(
+        xnm: term.xnm,
+        xqm: term.xqm,
+        week: _selectedWeek,
+        dayOfWeek: _selectedDayOfWeek,
+        periods: Set<int>.from(_selectedPeriods),
+      ),
+      forceRefresh: forceRefresh,
+    );
+  }
+
+  void _applyNowPreset() {
+    final now = DateTime.now();
+    final curWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
+    setState(() {
+      _isNowPresetActive = true;
+      _selectedWeek = curWeek;
+      _browsedWeek = curWeek;
+      _selectedDayOfWeek = now.weekday;
+      _selectedPeriods =
+          widget.controller.scheduleConfig.currentPeriodBlock(now).toSet();
+    });
+    if (_weekdayPageController.hasClients) {
+      _weekdayPageController.animateToPage(
+        curWeek - 1,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    _runQuery(forceRefresh: false);
+  }
+
+  void _onSelectDate(int week, int day) {
+    if (_selectedWeek == week && _selectedDayOfWeek == day) return;
+    setState(() {
+      _isNowPresetActive = false;
+      _selectedWeek = week;
+      _selectedDayOfWeek = day;
+      _browsedWeek = week;
+    });
+    _scheduleAutoQuery();
+  }
+
+  void _onTogglePeriodBlock(List<int> block) {
+    setState(() {
+      _isNowPresetActive = false;
+      final isSelected = block.every(_selectedPeriods.contains);
+      if (isSelected) {
+        _selectedPeriods.removeAll(block);
+      } else {
+        _selectedPeriods.addAll(block);
+      }
+    });
+    _scheduleAutoQuery();
+  }
+
+  void _toggleWing(String wingId) {
+    setState(() {
+      if (!_expandedWings.add(wingId)) {
+        _expandedWings.remove(wingId);
+      }
+    });
+  }
+
+  void _toggleFloor(String floorId) {
+    setState(() {
+      if (!_collapsedFloors.add(floorId)) {
+        _collapsedFloors.remove(floorId);
+      }
+    });
+  }
+
+  Future<void> _openRoomDetail(EmptyRoomItem room) async {
+    if (_openingRoomSheet) return;
+    _openingRoomSheet = true;
+    _keyboardWasVisible = false;
+
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final keyboardOpen = _searchFocusNode.hasFocus ||
+        (view != null && view.viewInsets.bottom > 0);
+    if (keyboardOpen) {
+      _searchFocusNode.unfocus();
+      // Let Android's IME commit hide briefly before starting the bottom-sheet slide-up
+      // so the IME collapse animation never collides with the sheet transition frames!
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      if (!mounted) {
+        _openingRoomSheet = false;
+        return;
+      }
+    }
+
+    try {
+      await showRoomDetailSheet(
+        context,
+        controller: widget.controller,
+        room: room,
+        initialWeek: _selectedWeek,
+        initialDayOfWeek: _selectedDayOfWeek,
+      );
+    } finally {
+      _keyboardWasVisible = false;
+      _openingRoomSheet = false;
+    }
+  }
+
+  Future<void> _pickWeek() async {
+    final currentWeek =
+        widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    '切换周次',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, currentWeek),
+                    child: Text('回本周 (第$currentWeek周)'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 5,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 1.85,
+                ),
+                itemCount: _totalWeeks,
+                itemBuilder: (context, idx) {
+                  final w = idx + 1;
+                  final isBrowsed = w == _browsedWeek;
+                  final isCurrent = w == currentWeek;
+                  return InkWell(
+                    onTap: () => Navigator.pop(context, w),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: isBrowsed
+                            ? Theme.of(context).colorScheme.primary
+                            : isCurrent
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        isCurrent ? '第$w周·今' : '第$w周',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isBrowsed
+                              ? Colors.white
+                              : Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    // Only browse the chosen week on the weekday bar; keep empty rooms intact until a date is tapped!
+    if (picked != null && picked != _browsedWeek) {
+      _jumpBrowsedWeek(picked);
+    }
+  }
+
+  static Color _accentFor(String key) => switch (key) {
+        '1' => const Color(0xFF1565C0),
+        '2' => const Color(0xFF00897B),
+        '3' => const Color(0xFF5E35B1),
+        '4' => const Color(0xFFEF6C00),
+        _ => const Color(0xFF455A64),
+      };
+
+  static String _buildingTitle(String key) => switch (key) {
+        '1' => '1 号教学楼',
+        '2' => '2 号教学楼',
+        '3' => '3 号教学楼',
+        '4' => '4 号教学楼',
+        _ => '其他',
+      };
+
+  /// Groups rooms into compact top-level building headers + animated wing cards.
+  List<_RoomListEntry> _buildSectionEntries(List<EmptyRoomItem> rooms) {
+    final byBuilding = <String, List<EmptyRoomItem>>{};
+    for (final r in rooms) {
+      byBuilding.putIfAbsent(r.buildingGroupKey, () => []).add(r);
+    }
+
+    final entries = <_RoomListEntry>[];
+    for (final bKey in const ['1', '2', '3', '4', 'other']) {
+      final bRooms = byBuilding[bKey];
+      if (bRooms == null || bRooms.isEmpty) continue;
+
+      final accent = _accentFor(bKey);
+      entries.add(
+        _BuildingHeaderEntry(
+          key: bKey,
+          title: _buildingTitle(bKey),
+          count: bRooms.length,
+          accent: accent,
+        ),
+      );
+
+      final isOther = bKey == 'other';
+      final byWing = <String, List<EmptyRoomItem>>{};
+      for (final r in bRooms) {
+        final wingName = isOther
+            ? r.actualBuildingName
+            : (r.wingLabel.isNotEmpty ? r.wingLabel : '主楼');
+        byWing.putIfAbsent(wingName, () => []).add(r);
+      }
+
+      final wingKeys = byWing.keys.toList()
+        ..sort((a, b) {
+          if (a == '主楼' && b != '主楼') return 1;
+          if (b == '主楼' && a != '主楼') return -1;
+          return a.compareTo(b);
+        });
+
+      for (final wingLabel in wingKeys) {
+        final wingRooms = byWing[wingLabel]!;
+        entries.add(
+          _WingSectionEntry(
+            wingId: '$bKey::$wingLabel',
+            label: wingLabel,
+            rooms: wingRooms,
+            accent: accent,
+          ),
+        );
+      }
+    }
+
+    return entries;
+  }
+
+  /// Sequential prefix-first search across ALL campus rooms (catalog ∪ current free rooms):
+  /// e.g. `4` shows 4号楼 A/B/C first; `4b4` shows 4号楼B栋4层 first!
+  List<({EmptyRoomItem room, bool isFreeNow, int rank})> _searchAllRooms(
+    String query,
+    List<EmptyRoomItem> currentFreeRooms,
+  ) {
+    final freeKeys = currentFreeRooms
+        .map((r) => '${r.roomId}|${r.roomCode}|${r.roomName}')
+        .toSet();
+
+    final combined = <String, EmptyRoomItem>{};
+    for (final r in widget.controller.allRoomsCatalog) {
+      combined['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
+    }
+    for (final r in currentFreeRooms) {
+      combined['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
+    }
+
+    final matches = <({EmptyRoomItem room, bool isFreeNow, int rank})>[];
+    for (final e in combined.entries) {
+      final rank = e.value.searchMatchRank(query);
+      if (rank >= 0) {
+        matches.add((
+          room: e.value,
+          isFreeNow: freeKeys.contains(e.key),
+          rank: rank,
+        ));
+      }
+    }
+
+    matches.sort((a, b) {
+      final rc = a.rank.compareTo(b.rank);
+      if (rc != 0) return rc;
+      final bk = a.room.buildingGroupKey.compareTo(b.room.buildingGroupKey);
+      if (bk != 0) return bk;
+      final numCmp = EmptyRoomItem.compareByRoomNumber(a.room, b.room);
+      if (numCmp != 0) return numCmp;
+      if (a.isFreeNow != b.isFreeNow) return a.isFreeNow ? -1 : 1;
+      return 0;
+    });
+    return matches;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final hasPeriodSelected = _selectedPeriods.isNotEmpty;
+    final currentFreeRooms = hasPeriodSelected
+        ? widget.controller.emptyRooms
+        : const <EmptyRoomItem>[];
+    final loading = hasPeriodSelected && widget.controller.loadingRooms;
+    final error = hasPeriodSelected ? widget.controller.roomsError : null;
+    final queryText = _keywordCtrl.text.trim();
+    final showingSearchResults = _searchVisible && queryText.isNotEmpty;
+
+    final selectedDate = _dateFor(_selectedWeek, _selectedDayOfWeek);
+    final browsedMonday = _dateFor(_browsedWeek, 1);
+    final displayMonth =
+        JwxtConstants.monthClosestTo(selectedDate, browsedMonday);
+
+    final sectionEntries = (!showingSearchResults && hasPeriodSelected)
+        ? _buildSectionEntries(currentFreeRooms)
+        : const <_RoomListEntry>[];
+
+    final searchResults = showingSearchResults
+        ? _searchAllRooms(queryText, currentFreeRooms)
+        : const <({EmptyRoomItem room, bool isFreeNow, int rank})>[];
+
+    return Column(
+      children: [
+        // 1. Exact 44px Header Bar with smooth open/close search transition
+        Container(
+          height: ScheduleGridMetrics.headerHeight,
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0.06, 0),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: child,
+              ),
+            ),
+            child: _searchVisible
+                ? Row(
+                    key: const ValueKey('search_bar'),
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 36,
+                          child: TextField(
+                            controller: _keywordCtrl,
+                            focusNode: _searchFocusNode,
+                            textInputAction: TextInputAction.search,
+                            onChanged: (_) => setState(() {}),
+                            onSubmitted: (_) {
+                              // Dismiss keyboard to show full results cleanly WITHOUT exiting search
+                              _keyboardWasVisible = false;
+                              _searchFocusNode.unfocus();
+                            },
+                            decoration: InputDecoration(
+                              hintText: '搜索教室',
+                              hintStyle: const TextStyle(fontSize: 13.5),
+                              prefixIcon: const Icon(Icons.search, size: 18),
+                              suffixIcon: _keywordCtrl.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear, size: 17),
+                                      onPressed: () {
+                                        _keywordCtrl.clear();
+                                        setState(() {});
+                                      },
+                                    )
+                                  : null,
+                              contentPadding:
+                                  const EdgeInsets.symmetric(vertical: 0),
+                            ),
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _closeSearch,
+                        child: const Text('取消'),
+                      ),
+                    ],
+                  )
+                : Row(
+                    key: const ValueKey('normal_bar'),
+                    children: [
+                      InkWell(
+                        onTap: _pickWeek,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '第$_browsedWeek周',
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              const Icon(Icons.keyboard_arrow_down_rounded,
+                                  size: 20),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_browsedWeek != _selectedWeek)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child: InkWell(
+                            onTap: () => _jumpBrowsedWeek(_selectedWeek),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .primaryContainer,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                '已选第$_selectedWeek周',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      const Spacer(),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: '搜索教室',
+                        icon: const Icon(Icons.search_rounded, size: 21),
+                        onPressed: _openSearch,
+                      ),
+                      const SizedBox(width: 2),
+                      Material(
+                        color: _isNowPresetActive && hasPeriodSelected
+                            ? const Color(0xFF00897B)
+                            : const Color(0xFF00897B).withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(18),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: _applyNowPreset,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.bolt_rounded,
+                                  size: 15,
+                                  color: _isNowPresetActive && hasPeriodSelected
+                                      ? Colors.white
+                                      : const Color(0xFF00897B),
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  '此刻空闲',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color:
+                                        _isNowPresetActive && hasPeriodSelected
+                                            ? Colors.white
+                                            : const Color(0xFF00897B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ShuichiHubButton(controller: widget.controller),
+                    ],
+                  ),
+          ),
+        ),
+
+        // 2. Main content wrapped in Stack so search results glide smoothly OVER
+        //    the grid without resizing or squishing the left period rail
+        Expanded(
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  // Exact 42px Swipeable Weekday Row (follows selected date month + closest weekday)
+                  Container(
+                    height: ScheduleGridMetrics.weekdayHeight,
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: Colors.black.withValues(alpha: 0.06),
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: _leftRailWidth,
+                          child: Text(
+                            '$displayMonth月',
+                            key: const ValueKey('empty_room_month_label'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: PageView.builder(
+                            key: const ValueKey('empty_room_weekday_pager'),
+                            controller: _weekdayPageController,
+                            itemCount: _totalWeeks,
+                            onPageChanged: (page) {
+                              final nextWeek = page + 1;
+                              if (nextWeek != _browsedWeek) {
+                                // Only update browsed week & month label; keep empty rooms unchanged!
+                                setState(() => _browsedWeek = nextWeek);
+                              }
+                            },
+                            itemBuilder: (context, pageIdx) {
+                              final pageWeek = pageIdx + 1;
+                              return Row(
+                                children: List.generate(7, (idx) {
+                                  final dayNum = idx + 1;
+                                  final date = _dateFor(pageWeek, dayNum);
+                                  final isSelected = pageWeek == _selectedWeek &&
+                                      dayNum == _selectedDayOfWeek;
+                                  final isToday = date.year == today.year &&
+                                      date.month == today.month &&
+                                      date.day == today.day;
+
+                                  return Expanded(
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () =>
+                                          _onSelectDate(pageWeek, dayNum),
+                                      child: Container(
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? Theme.of(context)
+                                                  .colorScheme
+                                                  .primary
+                                              : (isToday
+                                                  ? Theme.of(context)
+                                                      .colorScheme
+                                                      .primaryContainer
+                                                      .withValues(alpha: 0.65)
+                                                  : Colors.transparent),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              _dayLabels[idx],
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                color: isSelected
+                                                    ? Colors.white
+                                                    : (isToday
+                                                        ? Theme.of(context)
+                                                            .colorScheme
+                                                            .primary
+                                                        : Colors.black87),
+                                              ),
+                                            ),
+                                            Text(
+                                              '${date.day}',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: isSelected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                                color: isSelected
+                                                    ? Colors.white70
+                                                    : Colors.black45,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Split Main Area: Wider 64px Left Period Rail + Animated Wing/Floor Room List
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          key: const ValueKey('empty_room_period_rail'),
+                          width: _leftRailWidth,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            border: Border(
+                              right: BorderSide(
+                                color: Colors.black.withValues(alpha: 0.06),
+                              ),
+                            ),
+                          ),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              const totalWeight = 2.0 +
+                                  2.0 +
+                                  ScheduleGridMetrics.noonRowWeight +
+                                  2.0 +
+                                  2.0 +
+                                  2.0;
+                              final unitH = (constraints.maxHeight / totalWeight)
+                                  .clamp(40.0, 74.0);
+                              final primary =
+                                  Theme.of(context).colorScheme.primary;
+
+                              return SingleChildScrollView(
+                                child: Column(
+                                  children: _periodBlocks.map((b) {
+                                    final blockH = b.weight * unitH;
+                                    final selected = b.periods
+                                        .every(_selectedPeriods.contains);
+
+                                    return SizedBox(
+                                      height: blockH,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 3,
+                                        ),
+                                        child: Material(
+                                          color: selected
+                                              ? primary
+                                              : const Color(0xFFF5F7FB),
+                                          borderRadius:
+                                              BorderRadius.circular(11),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(11),
+                                            onTap: () =>
+                                                _onTogglePeriodBlock(b.periods),
+                                            child: Center(
+                                              child: b.periods.length == 1
+                                                  ? Text(
+                                                      '${b.periods.first}',
+                                                      style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: selected
+                                                            ? Colors.white
+                                                            : Colors.black87,
+                                                        fontFeatures: const [
+                                                          FontFeature
+                                                              .tabularFigures()
+                                                        ],
+                                                      ),
+                                                    )
+                                                  : Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Text(
+                                                          '${b.periods.first}',
+                                                          style: TextStyle(
+                                                            fontSize: 14,
+                                                            height: 1.15,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            color: selected
+                                                                ? Colors.white
+                                                                : Colors
+                                                                    .black87,
+                                                            fontFeatures: const [
+                                                              FontFeature
+                                                                  .tabularFigures()
+                                                            ],
+                                                          ),
+                                                        ),
+                                                        Container(
+                                                          width: 2,
+                                                          height: 6,
+                                                          margin:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            vertical: 2.5,
+                                                          ),
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: selected
+                                                                ? Colors.white
+                                                                    .withValues(
+                                                                        alpha:
+                                                                            0.5)
+                                                                : Colors.black
+                                                                    .withValues(
+                                                                        alpha:
+                                                                            0.18),
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(1),
+                                                          ),
+                                                        ),
+                                                        Text(
+                                                          '${b.periods.last}',
+                                                          style: TextStyle(
+                                                            fontSize: 14,
+                                                            height: 1.15,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            color: selected
+                                                                ? Colors.white
+                                                                : Colors
+                                                                    .black87,
+                                                            fontFeatures: const [
+                                                              FontFeature
+                                                                  .tabularFigures()
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        Expanded(
+                          child: !hasPeriodSelected
+                              ? _buildSelectPeriodPrompt(context)
+                              : ShuichiRefreshWrapper(
+                                  onRefresh: () =>
+                                      _runQuery(forceRefresh: true),
+                                  child: loading && currentFreeRooms.isEmpty
+                                      ? const Center(
+                                          child: CircularProgressIndicator())
+                                      : error != null
+                                          ? ListView(
+                                              padding: const EdgeInsets.all(24),
+                                              children: [
+                                                const SizedBox(height: 44),
+                                                Icon(Icons.wifi_off_rounded,
+                                                    size: 44,
+                                                    color:
+                                                        Colors.orange.shade400),
+                                                const SizedBox(height: 10),
+                                                Text(
+                                                  error,
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(
+                                                      fontSize: 13.5),
+                                                ),
+                                                const SizedBox(height: 12),
+                                                Center(
+                                                  child: FilledButton.tonal(
+                                                    onPressed: () => _runQuery(
+                                                        forceRefresh: true),
+                                                    child: const Text('重试'),
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : sectionEntries.isEmpty
+                                              ? ListView(
+                                                  padding:
+                                                      const EdgeInsets.all(28),
+                                                  children: [
+                                                    const SizedBox(height: 52),
+                                                    Icon(
+                                                      Icons
+                                                          .meeting_room_outlined,
+                                                      size: 46,
+                                                      color:
+                                                          Colors.grey.shade400,
+                                                    ),
+                                                    const SizedBox(height: 10),
+                                                    const Text(
+                                                      '暂无空闲教室',
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: TextStyle(
+                                                        fontSize: 15,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                )
+                                              : ListView.builder(
+                                                  padding:
+                                                      const EdgeInsets.fromLTRB(
+                                                          10, 6, 12, 24),
+                                                  addAutomaticKeepAlives: false,
+                                                  itemCount:
+                                                      sectionEntries.length,
+                                                  itemBuilder: (context, idx) =>
+                                                      _buildSectionItem(
+                                                          sectionEntries[idx]),
+                                                ),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+
+              // Smooth Search Results Overlay
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: !showingSearchResults,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    opacity: showingSearchResults ? 1.0 : 0.0,
+                    child: Container(
+                      color: const Color(0xFFF4F7FB),
+                      child: !showingSearchResults
+                          ? const SizedBox.shrink()
+                          : searchResults.isEmpty
+                              ? const Center(
+                                  child: Text(
+                                    '未找到匹配教室',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: Colors.black45,
+                                    ),
+                                  ),
+                                )
+                              : Builder(
+                                  // Isolate viewInsets listener strictly to the search ListView
+                                  // so keyboard collapse animations NEVER rebuild EmptyRoomScreen
+                                  // or re-sort all 400+ campus rooms on every frame!
+                                  builder: (listCtx) {
+                                    final bottomInset =
+                                        MediaQuery.viewInsetsOf(listCtx).bottom;
+                                    return ListView.separated(
+                                      keyboardDismissBehavior:
+                                          ScrollViewKeyboardDismissBehavior
+                                              .onDrag,
+                                      padding: EdgeInsets.fromLTRB(
+                                        12,
+                                        12,
+                                        12,
+                                        bottomInset + 20,
+                                      ),
+                                      itemCount: searchResults.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 8),
+                                      itemBuilder: (context, index) {
+                                        final hit = searchResults[index];
+                                        final r = hit.room;
+                                        final accent =
+                                            _accentFor(r.buildingGroupKey);
+                                        return Material(
+                                          color: Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                            onTap: () => _openRoomDetail(r),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 12,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.06),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 4,
+                                                height: 30,
+                                                decoration: BoxDecoration(
+                                                  color: accent,
+                                                  borderRadius:
+                                                      BorderRadius.circular(3),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      r.roomName,
+                                                      style: const TextStyle(
+                                                        fontSize: 15,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      [
+                                                        r.buildingGroupKey ==
+                                                                'other'
+                                                            ? r.actualBuildingName
+                                                            : r.buildingGroupLabel,
+                                                        if (r.seats > 0)
+                                                          '${r.seats}座',
+                                                        if (r.roomType
+                                                            .isNotEmpty)
+                                                          r.roomType,
+                                                      ].join(' · '),
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.black54,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (hasPeriodSelected)
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 3,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: hit.isFreeNow
+                                                        ? const Color(
+                                                            0xFFDCFCE7)
+                                                        : const Color(
+                                                            0xFFF1F5F9),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                  ),
+                                                  child: Text(
+                                                    hit.isFreeNow
+                                                        ? '当前空闲'
+                                                        : '占用',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: hit.isFreeNow
+                                                          ? const Color(
+                                                              0xFF15803D)
+                                                          : Colors.black45,
+                                                    ),
+                                                  ),
+                                                ),
+                                              const SizedBox(width: 4),
+                                              const Icon(
+                                                Icons.chevron_right_rounded,
+                                                size: 18,
+                                                color: Colors.black38,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSectionItem(_RoomListEntry entry) {
+    return switch (entry) {
+      _BuildingHeaderEntry() => Padding(
+          key: ValueKey('bldg_${entry.key}'),
+          padding: const EdgeInsets.only(top: 10, bottom: 6, left: 2, right: 2),
+          child: Row(
+            children: [
+              Container(
+                width: 4,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: entry.accent,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              const SizedBox(width: 7),
+              Text(
+                entry.title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${entry.count} 间',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: entry.accent,
+                ),
+              ),
+            ],
+          ),
+        ),
+      _WingSectionEntry() => _AnimatedWingCard(
+          key: ValueKey('wing_${entry.wingId}'),
+          entry: entry,
+          expanded: _expandedWings.contains(entry.wingId),
+          collapsedFloors: _collapsedFloors,
+          onToggleWing: () => _toggleWing(entry.wingId),
+          onToggleFloor: _toggleFloor,
+          onOpenRoom: _openRoomDetail,
+        ),
+    };
+  }
+
+  Widget _buildSelectPeriodPrompt(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.schedule_rounded,
+            size: 36,
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.7),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            '请选择时间段',
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.tonalIcon(
+            onPressed: _applyNowPreset,
+            icon: const Icon(Icons.bolt_rounded, size: 17),
+            label: const Text('此刻空闲'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Smoothly animated collapsible Wing card (`A栋`/`B栋`/`C栋`) with lazy-built
+/// collapsible floor groups inside (`AnimatedSize` + `AnimatedRotation`).
+class _AnimatedWingCard extends StatelessWidget {
+  final _WingSectionEntry entry;
+  final bool expanded;
+  final Set<String> collapsedFloors;
+  final VoidCallback onToggleWing;
+  final ValueChanged<String> onToggleFloor;
+  final ValueChanged<EmptyRoomItem> onOpenRoom;
+
+  const _AnimatedWingCard({
+    super.key,
+    required this.entry,
+    required this.expanded,
+    required this.collapsedFloors,
+    required this.onToggleWing,
+    required this.onToggleFloor,
+    required this.onOpenRoom,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onToggleWing,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: expanded
+                        ? entry.accent.withValues(alpha: 0.35)
+                        : Colors.black.withValues(alpha: 0.06),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: expanded
+                            ? entry.accent
+                            : entry.accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Text(
+                        entry.label,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: expanded ? Colors.white : entry.accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${entry.rooms.length} 间',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black54,
+                      ),
+                    ),
+                    const Spacer(),
+                    AnimatedRotation(
+                      turns: expanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 20,
+                        color: entry.accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          ClipRect(
+            child: AnimatedSize(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: expanded
+                  ? _buildExpandedFloors()
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExpandedFloors() {
+    final byFloor = <String, List<EmptyRoomItem>>{};
+    for (final r in entry.rooms) {
+      byFloor.putIfAbsent(r.inferredFloor, () => []).add(r);
+    }
+    final floorKeys = byFloor.keys.toList()..sort();
+
+    return Padding(
+      padding: const EdgeInsets.only(left: 8, top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: floorKeys.map((floorLabel) {
+          final floorRooms = byFloor[floorLabel]!
+            ..sort(EmptyRoomItem.compareByRoomNumber);
+          final floorId = '${entry.wingId}::$floorLabel';
+          final floorExpanded = !collapsedFloors.contains(floorId);
+
+          return Column(
+            key: ValueKey(floorId),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => onToggleFloor(floorId),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                  child: Row(
+                    children: [
+                      Text(
+                        floorLabel,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.black54,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${floorRooms.length}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black38,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Spacer(),
+                      AnimatedRotation(
+                        turns: floorExpanded ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: const Icon(
+                          Icons.expand_more_rounded,
+                          size: 16,
+                          color: Colors.black38,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              ClipRect(
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 210),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: floorExpanded
+                      ? Column(
+                          children: [
+                            for (int i = 0; i < floorRooms.length; i += 2)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 7),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: _RoomTile(
+                                        room: floorRooms[i],
+                                        accent: entry.accent,
+                                        onTap: () => onOpenRoom(floorRooms[i]),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: i + 1 < floorRooms.length
+                                          ? _RoomTile(
+                                              room: floorRooms[i + 1],
+                                              accent: entry.accent,
+                                              onTap: () =>
+                                                  onOpenRoom(floorRooms[i + 1]),
+                                            )
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ],
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _RoomTile extends StatelessWidget {
+  final EmptyRoomItem room;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _RoomTile({
+    required this.room,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(11),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: accent.withValues(alpha: 0.16)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      room.shortRoomNumber,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 15,
+                    color: accent.withValues(alpha: 0.45),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Row(
+                children: [
+                  if (room.seats > 0)
+                    Text(
+                      '${room.seats}座',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: accent,
+                      ),
+                    ),
+                  if (room.seats > 0 && room.roomType.isNotEmpty)
+                    const Text(
+                      ' · ',
+                      style: TextStyle(fontSize: 10, color: Colors.black26),
+                    ),
+                  if (room.roomType.isNotEmpty)
+                    Expanded(
+                      child: Text(
+                        room.roomType,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

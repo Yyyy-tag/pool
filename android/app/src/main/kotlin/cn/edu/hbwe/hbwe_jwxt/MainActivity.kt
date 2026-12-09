@@ -1,0 +1,443 @@
+package cn.edu.hbwe.hbwe_jwxt
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.SoundPool
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.MediaStore
+import android.webkit.CookieManager
+import androidx.core.content.FileProvider
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
+
+class MainActivity : FlutterActivity() {
+    private val oiiaLock = Any()
+    @Volatile private var soundPool: SoundPool? = null
+    @Volatile private var wuSoundId: Int = 0
+    @Volatile private var wuLoaded: Boolean = false
+    @Volatile private var pendingWuPlay: Boolean = false
+    private var loopPlayer: MediaPlayer? = null
+    @Volatile private var cachedLoopFile: File? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.hbwe.shuichi/launcher"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "openExternalUrl" -> {
+                    val url = call.argument<String>("url")
+                    if (!url.isNullOrBlank()) {
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    } else {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.hbwe.shuichi/pdf"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "renderPdfToImage" -> {
+                    val pdfPath = call.argument<String>("pdfPath") ?: ""
+                    val outPath = call.argument<String>("outputImagePath") ?: ""
+                    val maxWidth = call.argument<Int>("maxWidth") ?: 1600
+                    if (pdfPath.isBlank() || outPath.isBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        val ok = renderPdfFirstPage(pdfPath, outPath, maxWidth.coerceIn(600, 2400))
+                        runOnUiThread { result.success(ok) }
+                    }.start()
+                }
+                "openLocalFile" -> {
+                    val filePath = call.argument<String>("filePath") ?: ""
+                    val mimeType = call.argument<String>("mimeType") ?: "*/*"
+                    result.success(openLocalFileWithProvider(filePath, mimeType))
+                }
+                "saveToDownloads" -> {
+                    val filePath = call.argument<String>("filePath") ?: ""
+                    val displayName = call.argument<String>("displayName") ?: "cet_report.pdf"
+                    val mimeType = call.argument<String>("mimeType") ?: "application/pdf"
+                    Thread {
+                        val ok = exportToDownloads(filePath, displayName, mimeType)
+                        runOnUiThread { result.success(ok) }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.hbwe.shuichi/cookies"
+        ).setMethodCallHandler { call, result ->
+            val cm = CookieManager.getInstance()
+            when (call.method) {
+                "getCookies" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    if (url.isBlank()) {
+                        result.success("")
+                    } else {
+                        try {
+                            cm.flush()
+                            result.success(cm.getCookie(url) ?: "")
+                        } catch (_: Exception) {
+                            result.success("")
+                        }
+                    }
+                }
+                "setCookies" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val cookies = call.argument<List<String>>("cookies") ?: emptyList()
+                    val clearFirst = call.argument<Boolean>("clearFirst") ?: false
+                    if (url.isBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    fun applyAndFlush() {
+                        try {
+                            cm.setAcceptCookie(true)
+                            for (header in cookies) {
+                                if (header.isNotBlank()) {
+                                    cm.setCookie(url, header)
+                                }
+                            }
+                            cm.flush()
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    if (clearFirst) {
+                        cm.removeAllCookies { applyAndFlush() }
+                    } else {
+                        applyAndFlush()
+                    }
+                }
+                "clearAllCookies" -> {
+                    try {
+                        cm.removeAllCookies {
+                            try { cm.flush() } catch (_: Exception) {}
+                            result.success(true)
+                        }
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.hbwe.shuichi/oiia"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "preload" -> {
+                    Thread { ensureOiiaLoaded() }.start()
+                    result.success(true)
+                }
+                "playWu" -> {
+                    vibrateOneShot(24L, 175)
+                    playWuSound()
+                    result.success(true)
+                }
+                "startLoop" -> {
+                    vibrateOneShot(38L, 215)
+                    startOiiaLoop()
+                    result.success(true)
+                }
+                "stopLoop" -> {
+                    stopOiiaLoop()
+                    result.success(true)
+                }
+                "tickVibrate" -> {
+                    vibrateOneShot(12L, 95)
+                    result.success(true)
+                }
+                "refreshVibrate" -> {
+                    vibrateOneShot(24L, 185)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun renderPdfFirstPage(pdfPath: String, outPath: String, maxWidth: Int): Boolean {
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        var page: PdfRenderer.Page? = null
+        var bitmap: Bitmap? = null
+        return try {
+            val pdfFile = File(pdfPath)
+            if (!pdfFile.exists() || pdfFile.length() < 100L) return false
+            pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            if (renderer.pageCount <= 0) return false
+            page = renderer.openPage(0)
+            val srcW = page.width.coerceAtLeast(1)
+            val srcH = page.height.coerceAtLeast(1)
+            val scale = maxWidth.toFloat() / srcW.toFloat()
+            val outW = (srcW * scale).toInt().coerceAtLeast(1)
+            val outH = (srcH * scale).toInt().coerceAtLeast(1)
+            bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+            val outFile = File(outPath)
+            outFile.parentFile?.mkdirs()
+            val isJpeg = outPath.endsWith(".jpg", ignoreCase = true) ||
+                outPath.endsWith(".jpeg", ignoreCase = true)
+            FileOutputStream(outFile).use { fos ->
+                if (isJpeg) {
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                } else {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 92, fos)
+                }
+                fos.flush()
+            }
+            outFile.exists() && outFile.length() > 1000L
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { bitmap?.recycle() } catch (_: Exception) {}
+            try { page?.close() } catch (_: Exception) {}
+            try { renderer?.close() } catch (_: Exception) {}
+            try { pfd?.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun openLocalFileWithProvider(filePath: String, mimeType: String): Boolean {
+        return try {
+            val file = File(filePath)
+            if (!file.exists()) return false
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${applicationContext.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(intent, "打开文件"))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exportToDownloads(filePath: String, displayName: String, mimeType: String): Boolean {
+        return try {
+            val src = File(filePath)
+            if (!src.exists()) return false
+            val safeName = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/水池")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = applicationContext.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return false
+                resolver.openOutputStream(uri)?.use { out ->
+                    src.inputStream().use { input -> input.copyTo(out) }
+                } ?: return false
+                val done = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+                true
+            } else {
+                val dlDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "水池"
+                )
+                dlDir.mkdirs()
+                val dest = File(dlDir, safeName)
+                src.copyTo(dest, overwrite = true)
+                dest.exists()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun extractFlutterAssetToCache(assetRelativePath: String, cacheName: String): File? {
+        return try {
+            val outFile = File(cacheDir, cacheName)
+            val fullAssetPath = "flutter_assets/$assetRelativePath"
+            assets.open(fullAssetPath).use { input ->
+                val bytes = input.readBytes()
+                if (!outFile.exists() || outFile.length() != bytes.size.toLong()) {
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                }
+            }
+            outFile
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun ensureOiiaLoaded() {
+        synchronized(oiiaLock) {
+            if (cachedLoopFile == null || cachedLoopFile?.exists() != true) {
+                cachedLoopFile = extractFlutterAssetToCache(
+                    "assets/easter_egg/oiia_loop.ogg",
+                    "oiia_loop.ogg"
+                )
+            }
+            if (soundPool != null) return
+
+            val wuFile = extractFlutterAssetToCache(
+                "assets/easter_egg/oiia_wu.wav",
+                "oiia_wu.wav"
+            ) ?: return
+
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val sp = SoundPool.Builder()
+                .setMaxStreams(6)
+                .setAudioAttributes(attrs)
+                .build()
+
+            sp.setOnLoadCompleteListener { pool, sampleId, status ->
+                if (status == 0 && sampleId == wuSoundId) {
+                    wuLoaded = true
+                    if (pendingWuPlay) {
+                        pendingWuPlay = false
+                        pool.play(wuSoundId, 1.0f, 1.0f, 1, 0, 1.0f)
+                    }
+                }
+            }
+
+            soundPool = sp
+            wuLoaded = false
+            wuSoundId = sp.load(wuFile.absolutePath, 1)
+        }
+    }
+
+    private fun playWuSound() {
+        ensureOiiaLoaded()
+        val sp = soundPool ?: return
+        if (wuLoaded && wuSoundId != 0) {
+            sp.play(wuSoundId, 1.0f, 1.0f, 1, 0, 1.0f)
+        } else {
+            pendingWuPlay = true
+        }
+    }
+
+    private fun startOiiaLoop() {
+        ensureOiiaLoaded()
+        stopOiiaLoop()
+        val loopFile = cachedLoopFile ?: return
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val player = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(loopFile.absolutePath)
+                isLooping = true
+                prepare()
+                start()
+            }
+            loopPlayer = player
+        } catch (_: Exception) {
+            stopOiiaLoop()
+        }
+    }
+
+    private fun stopOiiaLoop() {
+        val player = loopPlayer ?: return
+        loopPlayer = null
+        try {
+            if (player.isPlaying) {
+                player.stop()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            player.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateOneShot(durationMs: Long, amplitude: Int) {
+        try {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val mgr = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                mgr?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = amplitude.coerceIn(1, 255)
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+            } else {
+                vibrator.vibrate(durationMs)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onPause() {
+        stopOiiaLoop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopOiiaLoop()
+        try {
+            soundPool?.release()
+        } catch (_: Exception) {
+        }
+        soundPool = null
+        wuLoaded = false
+        wuSoundId = 0
+        super.onDestroy()
+    }
+}

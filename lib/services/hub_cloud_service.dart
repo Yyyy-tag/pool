@@ -1,0 +1,347 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/constants.dart';
+import '../models/hub_models.dart';
+
+/// Lightweight, privacy-first client for Shuichi's Cloudflare Worker + D1
+/// backend with automatic fallback to GitHub Releases API when no custom
+/// Worker URL is configured.
+class HubCloudService {
+  static const _keyAnonInstallId = 'hub_anon_install_id_v1';
+  static const _keyLastPingDay = 'hub_last_ping_day_v1';
+
+  final Dio _dio;
+  final String _cloudApiBaseUrl;
+  final String _githubLatestReleaseApiUrl;
+  final DateTime Function() _clock;
+
+  HubCloudService({
+    Dio? dio,
+    String? cloudApiBaseUrl,
+    String? githubLatestReleaseApiUrl,
+    DateTime Function()? clock,
+  })  : _dio = dio ??
+            Dio(
+              BaseOptions(
+                connectTimeout: const Duration(seconds: 5),
+                receiveTimeout: const Duration(seconds: 6),
+                sendTimeout: const Duration(seconds: 5),
+                headers: const {
+                  'Accept': 'application/json',
+                  'User-Agent': 'ShuichiApp/${JwxtConstants.appVersion}',
+                },
+              ),
+            ),
+        _cloudApiBaseUrl = _trimTrailingSlash(
+          cloudApiBaseUrl ?? JwxtConstants.cloudApiBaseUrl,
+        ),
+        _githubLatestReleaseApiUrl =
+            githubLatestReleaseApiUrl ?? JwxtConstants.githubLatestReleaseApiUrl,
+        _clock = clock ?? DateTime.now;
+
+  bool get isCloudConfigured => _cloudApiBaseUrl.isNotEmpty;
+
+  static String _trimTrailingSlash(String raw) {
+    var s = raw.trim();
+    while (s.endsWith('/')) {
+      s = s.substring(0, s.length - 1);
+    }
+    return s;
+  }
+
+  static String currentPlatformName() {
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    return 'other';
+  }
+
+  /// Returns `YYYY-MM-DD` in Asia/Shanghai (UTC+8) for daily ping deduplication.
+  static String beijingDayKey(DateTime now) {
+    final bj = now.toUtc().add(const Duration(hours: 8));
+    final y = bj.year.toString().padLeft(4, '0');
+    final m = bj.month.toString().padLeft(2, '0');
+    final d = bj.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// Redacts student IDs, cookies, JWTs, and auth tokens from diagnostics text
+  /// before copying to clipboard or submitting in-app feedback.
+  static String sanitizeDiagnosticsText(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        .replaceAll(
+          RegExp(r'JSESSIONID=[^;\s\r\n]+', caseSensitive: false),
+          'JSESSIONID=[REDACTED]',
+        )
+        .replaceAll(
+          RegExp(
+            r'(route|token|cookie|authorization|password|mm)\s*[:=]\s*[^\s;,&\r\n]+',
+            caseSensitive: false,
+          ),
+          r'$1=[REDACTED]',
+        )
+        .replaceAll(
+          RegExp(r'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'),
+          '[JWT_REDACTED]',
+        )
+        .replaceAll(
+          RegExp(r'\b20[1-3]\d{7,9}\b'),
+          '[STUDENT_ID_REDACTED]',
+        );
+  }
+
+  /// Generates or reads an anonymous, randomly generated 32-char hex ID stored
+  /// locally in SharedPreferences. Never linked to student ID or hardware IDs.
+  Future<String> getOrCreateAnonymousInstallId() async {
+    final prefs = await SharedPreferences.getInstance();
+    final existing = prefs.getString(_keyAnonInstallId);
+    if (existing != null && existing.length >= 16) {
+      return existing;
+    }
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final id = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    await prefs.setString(_keyAnonInstallId, id);
+    return id;
+  }
+
+  /// Sends at most one anonymous daily active ping per Beijing calendar day
+  /// when a Cloudflare Worker endpoint is configured. Never throws.
+  Future<bool> sendDailyPingIfNeeded({
+    String appVersion = JwxtConstants.appVersion,
+    int buildNumber = JwxtConstants.appBuildNumber,
+  }) async {
+    if (!isCloudConfigured) return false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final today = beijingDayKey(_clock());
+      if (prefs.getString(_keyLastPingDay) == today) {
+        return false;
+      }
+      final installId = await getOrCreateAnonymousInstallId();
+      final res = await _dio.post<dynamic>(
+        '$_cloudApiBaseUrl/api/v1/ping',
+        data: {
+          'installId': installId,
+          'appVersion': appVersion,
+          'buildNumber': buildNumber,
+          'platform': currentPlatformName(),
+          'osVersion': Platform.operatingSystemVersion.length > 48
+              ? Platform.operatingSystemVersion.substring(0, 48)
+              : Platform.operatingSystemVersion,
+        },
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      if ((res.statusCode ?? 500) < 300) {
+        await prefs.setString(_keyLastPingDay, today);
+        return true;
+      }
+    } catch (_) {
+      // Telemetry is strictly best-effort and must never surface errors.
+    }
+    return false;
+  }
+
+  /// Fetches latest release, announcement, and remote config.
+  /// Uses Cloudflare Worker `/api/v1/bootstrap` when configured, with automatic
+  /// fallback to GitHub Releases API if not configured or unreachable.
+  Future<HubBootstrapData?> fetchBootstrap({
+    String appVersion = JwxtConstants.appVersion,
+    int buildNumber = JwxtConstants.appBuildNumber,
+  }) async {
+    if (isCloudConfigured) {
+      try {
+        final res = await _dio.get<dynamic>(
+          '$_cloudApiBaseUrl/api/v1/bootstrap',
+          queryParameters: {
+            'version': appVersion,
+            'build': buildNumber,
+            'platform': currentPlatformName(),
+          },
+        );
+        final map = _asJsonMap(res.data);
+        if (map != null) {
+          return parseWorkerBootstrap(map, fetchedAt: _clock());
+        }
+      } catch (_) {
+        // Gracefully fall back to direct GitHub Releases API below.
+      }
+    }
+
+    final ghRelease = await fetchLatestGitHubRelease();
+    if (ghRelease == null) return null;
+    return HubBootstrapData(
+      latestRelease: ghRelease,
+      fetchedAt: _clock(),
+    );
+  }
+
+  Future<AppReleaseInfo?> fetchLatestGitHubRelease() async {
+    if (_githubLatestReleaseApiUrl.trim().isEmpty) return null;
+    try {
+      final res = await _dio.get<dynamic>(
+        _githubLatestReleaseApiUrl,
+        options: Options(
+          headers: const {
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'ShuichiApp/${JwxtConstants.appVersion}',
+          },
+        ),
+      );
+      final map = _asJsonMap(res.data);
+      if (map == null) return null;
+      return parseGitHubLatestRelease(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Submits anonymous in-app feedback to Cloudflare Worker + D1.
+  Future<HubFeedbackResult> submitFeedback({
+    required HubFeedbackCategory category,
+    required String content,
+    String contact = '',
+    String diagnostics = '',
+    String appVersion = JwxtConstants.appVersion,
+    int buildNumber = JwxtConstants.appBuildNumber,
+  }) async {
+    if (!isCloudConfigured) {
+      return const HubFeedbackResult(
+        ok: false,
+        message: '未配置云端反馈服务，请前往 GitHub Issues 提交',
+      );
+    }
+    final trimmed = content.trim();
+    if (trimmed.length < 4) {
+      return const HubFeedbackResult(
+        ok: false,
+        message: '请至少输入 4 个字的反馈说明',
+      );
+    }
+
+    try {
+      final installId = await getOrCreateAnonymousInstallId();
+      final res = await _dio.post<dynamic>(
+        '$_cloudApiBaseUrl/api/v1/feedback',
+        data: {
+          'category': category.apiValue,
+          'content': trimmed,
+          'contact': contact.trim(),
+          'appVersion': appVersion,
+          'buildNumber': buildNumber,
+          'platform': currentPlatformName(),
+          'diagnostics': sanitizeDiagnosticsText(diagnostics),
+          'installId': installId,
+        },
+        options: Options(
+          contentType: Headers.jsonContentType,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      final map = _asJsonMap(res.data);
+      if ((res.statusCode ?? 500) < 300 && map?['ok'] == true) {
+        final id = map?['id'] is int
+            ? map!['id'] as int
+            : int.tryParse('${map?['id'] ?? ''}');
+        return HubFeedbackResult(
+          ok: true,
+          feedbackId: id,
+          message: id != null ? '已收到反馈 (#$id)，感谢你的建议' : '已收到反馈，感谢你的建议',
+        );
+      }
+      final errObj = map?['error'];
+      final errMsg = errObj is Map ? (errObj['message'] ?? '').toString() : '';
+      return HubFeedbackResult(
+        ok: false,
+        message: errMsg.isNotEmpty ? errMsg : '提交失败，请稍后重试',
+      );
+    } catch (_) {
+      return const HubFeedbackResult(
+        ok: false,
+        message: '网络连接失败，请稍后重试或前往 GitHub 反馈',
+      );
+    }
+  }
+
+  static HubBootstrapData parseWorkerBootstrap(
+    Map<String, dynamic> json, {
+    DateTime? fetchedAt,
+  }) {
+    final rawRelease = json['latestRelease'];
+    final rawAnn = json['announcement'];
+    final rawCfg = json['remoteConfig'];
+
+    AppReleaseInfo? release;
+    if (rawRelease is Map) {
+      final parsed = AppReleaseInfo.fromJson(Map<String, dynamic>.from(rawRelease));
+      if (parsed.version.isNotEmpty) release = parsed;
+    }
+
+    HubAnnouncement? announcement;
+    if (rawAnn is Map) {
+      final parsed = HubAnnouncement.fromJson(Map<String, dynamic>.from(rawAnn));
+      if (parsed.title.isNotEmpty) announcement = parsed;
+    }
+
+    final config = <String, String>{};
+    if (rawCfg is Map) {
+      for (final entry in rawCfg.entries) {
+        config[entry.key.toString()] = (entry.value ?? '').toString();
+      }
+    }
+
+    return HubBootstrapData(
+      latestRelease: release,
+      announcement: announcement,
+      remoteConfig: config,
+      fetchedAt: fetchedAt ?? DateTime.now(),
+    );
+  }
+
+  static AppReleaseInfo? parseGitHubLatestRelease(Map<String, dynamic> json) {
+    final tag = (json['tag_name'] ?? '').toString().trim();
+    if (tag.isEmpty) return null;
+    final cleanVersion = tag.replaceFirst(RegExp(r'^[vV]'), '');
+    final htmlUrl =
+        (json['html_url'] ?? '${JwxtConstants.releasesUrl}/tag/$tag').toString().trim();
+    String downloadUrl = htmlUrl;
+    final assets = json['assets'];
+    if (assets is List) {
+      for (final item in assets) {
+        if (item is Map) {
+          final name = (item['name'] ?? '').toString().toLowerCase();
+          final url = (item['browser_download_url'] ?? '').toString().trim();
+          if (name.endsWith('.apk') && url.isNotEmpty) {
+            downloadUrl = url;
+            break;
+          }
+        }
+      }
+    }
+    return AppReleaseInfo(
+      version: cleanVersion,
+      notes: (json['body'] ?? '').toString().trim(),
+      downloadUrl: downloadUrl,
+      htmlUrl: htmlUrl,
+      publishedAt: (json['published_at'] ?? '').toString().trim(),
+      source: 'github',
+    );
+  }
+
+  static Map<String, dynamic>? _asJsonMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    if (data is String && data.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(data);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+}

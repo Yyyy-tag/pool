@@ -1,0 +1,55 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication & obfuscation outputs
+app.*.symbols
+app.*.map.json
+
+# Build artifacts & local release APKs (published via GitHub Releases instead)
+/releases/
+*.apk
+*.aab
+*.ipa
+/android/app/debug
+/android/app/profile
+/android/app/release
+/android/local.properties
+/android/key.properties
+*.jks
+*.keystore
+
+# Widget Preview related
+.widget_preview/
+
+# Cloudflare Worker local dev & dependencies
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+worker/dist/

@@ -1,0 +1,39 @@
+name: 问题反馈 (Bug Report)
+description: 反馈闪退、教务/二课同步异常、CET 导入或界面显示问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      placeholder: 例如 v2.1.17
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: 问题所属模块
+      options:
+        - 课表 / 作息校历
+        - 空教室
+        - 学业 / 成绩 / 考试
+        - 四六级 CET 导入与报告单
+        - 中青二课
+        - 登录 / 自动续登
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: 请简述发生了什么，以及如何复现
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏诊断日志（选填）
+      description: 可在 App 右上角「池」→「复制诊断日志」一键复制后粘贴到此处（不含学号密码与 Cookie）
+      render: text
