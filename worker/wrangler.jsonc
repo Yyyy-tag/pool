@@ -20,11 +20,11 @@
     }
   },
 
-  // Optional: bind your own domain once added to Cloudflare DNS so users in
-  // Mainland China avoid *.workers.dev DNS/SNI throttling.
-  // "routes": [
-  //   { "pattern": "api.yourdomain.com", "custom_domain": true }
-  // ],
+  // Custom domains bound to Cloudflare DNS (direct HTTPS access in Mainland China)
+  "routes": [
+    { "pattern": "hbwepool.kdns.fr", "custom_domain": true },
+    { "pattern": "api.hbwepool.kdns.fr", "custom_domain": true }
+  ],
 
   "vars": {
     "GITHUB_REPO": "Yyyy-tag/pool",

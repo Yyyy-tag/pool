@@ -78,15 +78,12 @@ npm run deploy
 
 ---
 
-## 4. 国内直连注意事项（关键！）
+## 4. 生产自定义域名（已绑定完成）
 
-> Cloudflare 默认分配的 `*.workers.dev` 域名在中国大陆部分运营商网络下可能被 DNS 污染或阻断。
-
-**生产环境强烈建议绑定自定义域名**：
-1. 准备一个托管在 Cloudflare DNS 的域名（如 `pool.example.com`）。
-2. 在 Cloudflare Dashboard → `pool` → **Settings → Domains & Routes → Add → Custom Domain**，填入 `api.pool.example.com`（或取消注释 `worker/wrangler.jsonc` 中的 `routes` 字段）。
-3. Cloudflare 会自动签发 HTTPS 证书并全球 Anycast 路由，国内访问速度与稳定性远优于 `*.workers.dev`。
-4. 如希望 APK 下载在校园网更快，可在 `worker/wrangler.jsonc` 设置 `DOWNLOAD_MIRROR_PREFIX`（或将 APK 上传至 Cloudflare R2 自定义域名并调用 `/api/v1/admin/releases` 登记 `mirrorUrl`）。
+- **主域名（App 默认接入 & 后台看板）**：`https://hbwepool.kdns.fr`（后台看板：`https://hbwepool.kdns.fr/admin`）
+- **备用 API 域名**：`https://api.hbwepool.kdns.fr`
+- 已托管在 Cloudflare DNS 并开启通用 SSL 与 `Always Use HTTPS`，国内手机与校园网可免代理直连；配置同步写入 [`worker/wrangler.jsonc`](../worker/wrangler.jsonc)。
+- APK 下载默认启用国内镜像前缀 `https://ghfast.top/`，可随时在 `/admin` 看板的「版本推送」页一键切换镜像。
 
 ---
 
@@ -112,8 +109,8 @@ Flutter 客户端已内置 [`lib/services/hub_cloud_service.dart`](../lib/servic
 
 ## 6. 使用内置 Web 后台管理看板（`/admin`）
 
-Worker 已自带零依赖的可视化后台看板，访问：
-- `https://api.yourdomain.com/admin`（或未绑自定义域名时在代理环境下访问 `https://pool.m19556511036.workers.dev/admin`）
+Worker 已自带零依赖的可视化后台看板，直接访问：
+- `https://hbwepool.kdns.fr/admin`（备用：`https://api.hbwepool.kdns.fr/admin`）
 
 输入 `ADMIN_TOKEN` 登录后即可一站式操作：
 1. **数据概览**：查看累计装机、今日/昨日 DAU、近 7 日 WAU、近 30 日 MAU、30 天日活柱状图、版本/平台分布。
