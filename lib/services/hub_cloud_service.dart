@@ -14,6 +14,7 @@ import '../models/hub_models.dart';
 class HubCloudService {
   static const _keyAnonInstallId = 'hub_anon_install_id_v1';
   static const _keyLastPingDay = 'hub_last_ping_day_v1';
+  static const _keyDismissedUpdateVersion = 'hub_dismissed_update_ver_v1';
 
   final Dio _dio;
   final String _cloudApiBaseUrl;
@@ -108,6 +109,26 @@ class HubCloudService {
           RegExp(r'\b20[1-3]\d{7,9}\b'),
           '[STUDENT_ID_REDACTED]',
         );
+  }
+
+  /// Returns true if an automatic in-app update dialog should be presented
+  /// (always true for force updates; at most once per version for optional updates).
+  Future<bool> shouldAutoPromptUpdate(AppReleaseInfo release) async {
+    if (release.forceUpdate) return true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final dismissed = prefs.getString(_keyDismissedUpdateVersion);
+      return dismissed != release.version;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> markUpdatePromptDismissed(String version) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyDismissedUpdateVersion, version.trim());
+    } catch (_) {}
   }
 
   /// Generates or reads an anonymous, randomly generated 32-char hex ID stored

@@ -7,6 +7,7 @@ import '../../state/app_controller.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import '../widgets/term_picker_sheet.dart';
+import '../widgets/week_slider_sheet.dart';
 import 'schedule_settings_screen.dart';
 
 /// Shared geometry metrics so Timetable and Empty Rooms align vertically pixel-for-pixel.
@@ -59,96 +60,35 @@ class _TimetableScreenState extends State<TimetableScreen> {
     return start.add(Duration(days: (week - 1) * 7 + (dayOfWeek - 1)));
   }
 
-  void _jumpToWeek(int week) {
+  void _jumpToWeek(int week, {bool animate = true}) {
     final clamped = week.clamp(1, _totalWeeks);
-    setState(() => _selectedWeek = clamped);
+    if (_selectedWeek != clamped) {
+      setState(() => _selectedWeek = clamped);
+    }
     if (!_agendaMode && _pageController.hasClients) {
-      _pageController.animateToPage(
-        clamped - 1,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-      );
+      if (animate) {
+        _pageController.animateToPage(
+          clamped - 1,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _pageController.jumpToPage(clamped - 1);
+      }
     }
   }
 
   Future<void> _pickWeek() async {
-    final currentWeek = widget.controller.currentTeachingWeek;
-    final picked = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Text(
-                    '切换周次',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, currentWeek),
-                    child: Text('回本周 (第$currentWeek周)'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 5,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 1.85,
-                ),
-                itemCount: _totalWeeks,
-                itemBuilder: (context, idx) {
-                  final w = idx + 1;
-                  final isSelected = w == _selectedWeek;
-                  final isCurrent = w == currentWeek;
-                  return InkWell(
-                    onTap: () => Navigator.pop(context, w),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? Theme.of(context).colorScheme.primary
-                            : isCurrent
-                                ? Theme.of(context).colorScheme.primaryContainer
-                                : Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        isCurrent ? '第$w周·今' : '第$w周',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: isSelected
-                              ? Colors.white
-                              : Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+    final currentWeek =
+        widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
+    await showWeekSliderSheet(
+      context,
+      initialWeek: _selectedWeek,
+      currentWeek: currentWeek,
+      totalWeeks: _totalWeeks,
+      termStartMonday: widget.controller.termStartMonday,
+      onWeekChanged: (week) => _jumpToWeek(week, animate: false),
     );
-    if (picked != null) {
-      _jumpToWeek(picked);
-    }
   }
 
   Future<void> _pickTerm() async {

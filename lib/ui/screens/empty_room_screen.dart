@@ -8,6 +8,7 @@ import '../../state/app_controller.dart';
 import '../widgets/room_detail_sheet.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
+import '../widgets/week_slider_sheet.dart';
 import 'timetable_screen.dart';
 
 sealed class _RoomListEntry {
@@ -167,15 +168,21 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     return start.add(Duration(days: (week - 1) * 7 + (dayOfWeek - 1)));
   }
 
-  void _jumpBrowsedWeek(int week) {
+  void _jumpBrowsedWeek(int week, {bool animate = true}) {
     final clamped = week.clamp(1, _totalWeeks);
-    setState(() => _browsedWeek = clamped);
+    if (_browsedWeek != clamped) {
+      setState(() => _browsedWeek = clamped);
+    }
     if (_weekdayPageController.hasClients) {
-      _weekdayPageController.animateToPage(
-        clamped - 1,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-      );
+      if (animate) {
+        _weekdayPageController.animateToPage(
+          clamped - 1,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _weekdayPageController.jumpToPage(clamped - 1);
+      }
     }
   }
 
@@ -299,83 +306,15 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   Future<void> _pickWeek() async {
     final currentWeek =
         widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
-    final picked = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Text(
-                    '切换周次',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, currentWeek),
-                    child: Text('回本周 (第$currentWeek周)'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 5,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 1.85,
-                ),
-                itemCount: _totalWeeks,
-                itemBuilder: (context, idx) {
-                  final w = idx + 1;
-                  final isBrowsed = w == _browsedWeek;
-                  final isCurrent = w == currentWeek;
-                  return InkWell(
-                    onTap: () => Navigator.pop(context, w),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isBrowsed
-                            ? Theme.of(context).colorScheme.primary
-                            : isCurrent
-                                ? Theme.of(context).colorScheme.primaryContainer
-                                : Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        isCurrent ? '第$w周·今' : '第$w周',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: isBrowsed
-                              ? Colors.white
-                              : Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+    await showWeekSliderSheet(
+      context,
+      initialWeek: _browsedWeek,
+      currentWeek: currentWeek,
+      totalWeeks: _totalWeeks,
+      termStartMonday: widget.controller.termStartMonday,
+      // Only browse the chosen week on the weekday bar; keep empty rooms intact until a date is tapped!
+      onWeekChanged: (week) => _jumpBrowsedWeek(week, animate: false),
     );
-    // Only browse the chosen week on the weekday bar; keep empty rooms intact until a date is tapped!
-    if (picked != null && picked != _browsedWeek) {
-      _jumpBrowsedWeek(picked);
-    }
   }
 
   static Color _accentFor(String key) => switch (key) {
@@ -583,67 +522,89 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                 : Row(
                     key: const ValueKey('normal_bar'),
                     children: [
-                      InkWell(
-                        onTap: _pickWeek,
-                        borderRadius: BorderRadius.circular(10),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 4,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '第$_browsedWeek周',
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.3,
+                      Expanded(
+                        child: Row(
+                          children: [
+                            InkWell(
+                              onTap: _pickWeek,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 4,
                                 ),
-                              ),
-                              const Icon(Icons.keyboard_arrow_down_rounded,
-                                  size: 20),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_browsedWeek != _selectedWeek)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4),
-                          child: InkWell(
-                            onTap: () => _jumpBrowsedWeek(_selectedWeek),
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .primaryContainer,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                '已选第$_selectedWeek周',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Theme.of(context).colorScheme.primary,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '第$_browsedWeek周',
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.3,
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 20,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
-                          ),
+                            if (_browsedWeek != _selectedWeek)
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: 2),
+                                  child: InkWell(
+                                    onTap: () =>
+                                        _jumpBrowsedWeek(_selectedWeek),
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primaryContainer,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Text(
+                                        '回$_selectedWeek周',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      const Spacer(),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: '搜索教室',
-                        icon: const Icon(Icons.search_rounded, size: 21),
-                        onPressed: _openSearch,
                       ),
-                      const SizedBox(width: 2),
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          tooltip: '搜索教室',
+                          icon: const Icon(Icons.search_rounded, size: 21),
+                          onPressed: _openSearch,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       Material(
                         color: _isNowPresetActive && hasPeriodSelected
                             ? const Color(0xFF00897B)
@@ -654,15 +615,15 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                           onTap: _applyNowPreset,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 6,
+                              horizontal: 9.5,
+                              vertical: 5.5,
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
                                   Icons.bolt_rounded,
-                                  size: 15,
+                                  size: 14.5,
                                   color: _isNowPresetActive && hasPeriodSelected
                                       ? Colors.white
                                       : const Color(0xFF00897B),
@@ -670,8 +631,10 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                 const SizedBox(width: 2),
                                 Text(
                                   '此刻空闲',
+                                  maxLines: 1,
+                                  softWrap: false,
                                   style: TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w800,
                                     color:
                                         _isNowPresetActive && hasPeriodSelected

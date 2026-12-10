@@ -16,16 +16,21 @@ import {
   clampString,
   CORS_HEADERS,
   errorResponse,
+  hashAdminPassword,
   hashClientIp,
-  isAuthorizedAdmin,
+  isAuthorizedAdminAsync,
   isValidInstallId,
   isValidVersion,
+  issueAdminSessionToken,
   jsonResponse,
+  loadAdminAuth,
   normalizeFeedbackCategory,
   normalizePlatform,
   parseIntSafe,
+  randomHex,
   readJsonBody,
   sanitizeDiagnostics,
+  timingSafeEqual,
 } from './utils';
 
 interface ReleaseRow {
@@ -318,7 +323,7 @@ async function handlePublicStats(env: Env): Promise<Response> {
 
 async function handleAdminStats(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const days = parseIntSafe(url.searchParams.get('days'), 30, 1, 180);
+  const days = parseIntSafe(url.searchParams.get('days'), 182, 1, 365);
   const today = beijingDay();
   const yesterday = beijingDayOffset(-1);
   const day7 = beijingDayOffset(-6);
@@ -556,6 +561,116 @@ async function handleAdminListConfig(env: Env): Promise<Response> {
   return jsonResponse({ ok: true, items: res.results ?? [] });
 }
 
+async function handleAdminLogin(request: Request, env: Env): Promise<Response> {
+  const salt = env.RATE_LIMIT_SALT || 'shuichi-default-salt';
+  const ipHash = await hashClientIp(request, salt);
+  const allowed = await checkRateLimit(env.DB, `admin_login:${ipHash}`, 8, 900);
+  if (!allowed) {
+    return errorResponse(429, 'RATE_LIMITED', '尝试次数过多，请 15 分钟后再试');
+  }
+
+  const body = await readJsonBody<{ password?: unknown }>(request, 2048);
+  const password = clampString(body?.password, 128);
+  if (!password) {
+    return errorResponse(400, 'EMPTY_PASSWORD', '请输入登录密码或管理员令牌');
+  }
+
+  const master = (env.ADMIN_TOKEN ?? '').trim();
+  const authRow = await loadAdminAuth(env.DB);
+  let valid = false;
+
+  if (master && timingSafeEqual(password, master)) {
+    valid = true;
+  } else if (authRow && authRow.password_hash) {
+    const derived = await hashAdminPassword(password, authRow.password_salt);
+    valid = timingSafeEqual(derived, authRow.password_hash);
+  }
+
+  if (!valid) {
+    return errorResponse(401, 'INVALID_PASSWORD', '密码或令牌不正确');
+  }
+
+  const sessionSecret = authRow?.session_secret || 'default-session';
+  const token = await issueAdminSessionToken(env, sessionSecret);
+  return jsonResponse({
+    ok: true,
+    token,
+    hasCustomPassword: Boolean(authRow?.password_hash),
+  });
+}
+
+async function handleAdminSetPassword(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<{ newPassword?: unknown }>(request, 2048);
+  const nextPw = clampString(body?.newPassword, 128);
+  if (nextPw.length < 6) {
+    return errorResponse(400, 'PASSWORD_TOO_SHORT', '为了账号安全，自定义密码至少需要 6 位字符');
+  }
+
+  const pwSalt = randomHex(16);
+  const pwHash = await hashAdminPassword(nextPw, pwSalt);
+  const sessionSecret = randomHex(24);
+  const nowIso = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO admin_auth (id, password_salt, password_hash, session_secret, updated_at)
+     VALUES (1, ?1, ?2, ?3, ?4)
+     ON CONFLICT(id) DO UPDATE SET
+       password_salt = excluded.password_salt,
+       password_hash = excluded.password_hash,
+       session_secret = excluded.session_secret,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(pwSalt, pwHash, sessionSecret, nowIso)
+    .run();
+
+  const token = await issueAdminSessionToken(env, sessionSecret);
+  return jsonResponse({ ok: true, token, updatedAt: nowIso });
+}
+
+async function handleAdminAuthStatus(env: Env): Promise<Response> {
+  const authRow = await loadAdminAuth(env.DB);
+  return jsonResponse({
+    ok: true,
+    hasCustomPassword: Boolean(authRow?.password_hash),
+    updatedAt: authRow?.updated_at ?? '',
+  });
+}
+
+async function handleAdminCheckMirror(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<{ prefix?: unknown }>(request, 1024);
+  const prefix = clampString(body?.prefix, 256);
+  const repo = (env.GITHUB_REPO ?? 'Yyyy-tag/pool').trim();
+  const latest = await fetchLatestGitHubRelease(env, prefix);
+  const sampleUrl = latest?.downloadUrl || `https://github.com/${repo}/releases/latest`;
+  const testUrl = prefix ? buildMirrorUrl(sampleUrl, prefix) || sampleUrl : sampleUrl;
+
+  const started = Date.now();
+  try {
+    const res = await fetch(testUrl, {
+      method: 'HEAD',
+      redirect: 'follow',
+      headers: { 'User-Agent': 'shuichi-pool-worker/1.0' },
+    });
+    const latencyMs = Date.now() - started;
+    return jsonResponse({
+      ok: true,
+      reachable: res.ok,
+      status: res.status,
+      latencyMs,
+      testUrl,
+    });
+  } catch (e) {
+    return jsonResponse({
+      ok: true,
+      reachable: false,
+      status: 0,
+      latencyMs: Date.now() - started,
+      testUrl,
+      error: e instanceof Error ? e.message : '连接失败',
+    });
+  }
+}
+
 async function handleAdminUpsertConfig(request: Request, env: Env): Promise<Response> {
   const body = await readJsonBody<{ key?: unknown; value?: unknown }>(request, 4096);
   const key = clampString(body?.key, 64);
@@ -621,10 +736,24 @@ export default {
         return await handlePublicStats(env);
       }
 
+      // Admin login (public endpoint with strict rate-limiting)
+      if (request.method === 'POST' && path === '/api/v1/admin/login') {
+        return await handleAdminLogin(request, env);
+      }
+
       // Admin API routes
       if (path.startsWith('/api/v1/admin/')) {
-        if (!isAuthorizedAdmin(request, env)) {
-          return errorResponse(401, 'UNAUTHORIZED', 'Valid admin bearer token required');
+        if (!(await isAuthorizedAdminAsync(request, env))) {
+          return errorResponse(401, 'UNAUTHORIZED', '登录状态已失效，请重新登录');
+        }
+        if (request.method === 'GET' && path === '/api/v1/admin/auth-status') {
+          return await handleAdminAuthStatus(env);
+        }
+        if (request.method === 'POST' && path === '/api/v1/admin/password') {
+          return await handleAdminSetPassword(request, env);
+        }
+        if (request.method === 'POST' && path === '/api/v1/admin/check-mirror') {
+          return await handleAdminCheckMirror(request, env);
         }
         if (request.method === 'GET' && path === '/api/v1/admin/stats') {
           return await handleAdminStats(request, env);

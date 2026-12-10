@@ -2,11 +2,11 @@
 
 > 面向 **河北水利电力学院 (HBWE)** 的一体化极简校园 App（Flutter Android + iOS）。
 >
-> - **当前版本**：`v2.1.19+26`（2026-12-10）
-> - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`
-> - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，备用 `https://api.hbwepool.kdns.fr`）
+> - **当前版本**：`v2.1.20+27`（2026-12-10）
+> - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`（**协作约定**：每次修改先本地验证与构建，经用户明确确认后再推送 GitHub 与发版）
+> - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、近半年日活热力图、可视化全局设置与一键镜像检测）
 > - **工程目录**：`D:\Gemini workplace\hbwe_jwxt`
-> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.19.apk`（`arm64-v8a` + R8 代码/资源压缩 + 符号剥离；`/releases/` 已加入 `.gitignore`，发版走 GitHub Actions Releases）
+> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.20.apk`（`arm64-v8a` + R8 代码/资源压缩 + 符号剥离；`/releases/` 已加入 `.gitignore`，发版走 GitHub Actions Releases）
 > - **设计原图**：`D:\Gemini workplace\hbwe_jwxt\design_assets\`
 > - **彩蛋源素材**：`D:\Gemini workplace\oiia_cat_loop\oiia_cat_loop_transparent.webm`（当前启用原版正常实现：`assets/easter_egg/oiia_loop.ogg` + `MediaPlayer` + 84 帧 `Ticker`；无限旋转版音频归档于 `D:\Gemini workplace\oiia_cat_loop\oiia_spin_loop.wav`）
 
@@ -49,7 +49,7 @@
 - **年级化入学至毕业学期**：
   - `JwxtConstants.inferEnrollmentYear()` 依据 `gradeYear` / `studentId` / `className` 推断入学年份；全局学期统一展示为 **`大一上学期` ~ `大四下学期`**，且 `TermPickerSheet` 仅列出入学到毕业的学期选项并标记「当前」。
 - **课表** (`lib/ui/screens/timetable_screen.dart`)：
-  - 11 节制（`1-2`, `3-4`, `5`, `6-7`, `8-9`, `10-11`；45m/5m/15m；冬令 14:00/19:00，夏令 14:30/19:30），支持左右滑动切周、一屏全览、持久化自定义作息预设；**「周课表 / 今日日程」视图切换状态持久化至 `UiPreferences.timetableAgendaMode`**。
+  - 11 节制（`1-2`, `3-4`, `5`, `6-7`, `8-9`, `10-11`；45m/5m/15m；冬令 14:00/19:00，夏令 14:30/19:30），支持左右滑动切周、左上角 `showWeekSliderSheet` 微震滑动条实时切周、一屏全览、持久化自定义作息预设；**「周课表 / 今日日程」视图切换状态持久化至 `UiPreferences.timetableAgendaMode`**。
   - 星期栏左侧月份跟随当日日期，其他周跟随离当日最近的星期（`JwxtConstants.monthClosestTo`）。
   - **「学期第 1 周」日期校准已整合至「课表设置」Sheet**（不再占用「我的」页入口）。
 - **作息与校历** (`lib/ui/screens/schedule_settings_screen.dart` + `lib/ui/widgets/calendar_webview_crawler.dart` + `lib/services/school_calendar_service.dart` + `lib/ui/screens/school_calendar_webview_screen.dart`)：
@@ -134,7 +134,7 @@ flutter --suppress-analytics --no-version-check build apk --release --target-pla
 ```
 
 - `android/gradle.properties` 已配置 `kotlin.incremental=false`，避免 C/D 跨盘符增量缓存报错。
-- 截至 `v2.1.19+26`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **28 / 28 全部通过**。
+- 截至 `v2.1.20+27`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **28 / 28 全部通过**。
 
 ## 5. 云端扩展与后续运维
 - **Cloudflare Worker + D1 SQLite 云服务（`worker/` + `docs/CLOUDFLARE_D1_GUIDE.md`）**：已完整实现 D1 建表迁移（`installs` / `daily_active` / `feedbacks` / `releases` / `announcements` / `remote_config` / `rate_limits`）、边缘缓存更新检查、匿名日活统计、免账号应用内反馈（可选自动转发 GitHub Issue）及 GitHub Actions 自动部署工作流（`.github/workflows/deploy-worker.yml`）。配置 Cloudflare `D1 database_id`、Secrets 与自定义域名，并在构建或 GitHub Variables 中注入 `SHUICHI_API_BASE` 即可启用完整云端能力。

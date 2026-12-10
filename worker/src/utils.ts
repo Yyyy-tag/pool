@@ -125,6 +125,113 @@ export function isAuthorizedAdmin(request: Request, env: Env): boolean {
   return timingSafeEqual(provided, expected);
 }
 
+export function randomHex(byteLen: number): string {
+  const buf = new Uint8Array(byteLen);
+  crypto.getRandomValues(buf);
+  return Array.from(buf)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** Derives a PBKDF2-SHA256 hash (100,000 iterations) for storing custom admin passwords safely. */
+export async function hashAdminPassword(password: string, salt: string): Promise<string> {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(`shuichi-admin::${salt}`),
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return Array.from(new Uint8Array(bits))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function signSessionPayload(payload: string, secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function issueAdminSessionToken(
+  env: Env,
+  sessionSecret: string,
+  ttlSeconds = 30 * 86400,
+): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const payload = `v1.${exp}`;
+  const signingKey = `${(env.ADMIN_TOKEN ?? '').trim()}::${sessionSecret}`;
+  const sig = await signSessionPayload(payload, signingKey);
+  return `${payload}.${sig}`;
+}
+
+export async function verifyAdminSessionToken(
+  token: string,
+  env: Env,
+  sessionSecret: string,
+): Promise<boolean> {
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return false;
+  const exp = Number.parseInt(parts[1], 10);
+  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
+  const signingKey = `${(env.ADMIN_TOKEN ?? '').trim()}::${sessionSecret}`;
+  const expectedSig = await signSessionPayload(`v1.${exp}`, signingKey);
+  return timingSafeEqual(parts[2], expectedSig);
+}
+
+export interface AdminAuthRow {
+  password_salt: string;
+  password_hash: string;
+  session_secret: string;
+  updated_at: string;
+}
+
+export async function loadAdminAuth(db: D1Database): Promise<AdminAuthRow | null> {
+  try {
+    return await db
+      .prepare('SELECT password_salt, password_hash, session_secret, updated_at FROM admin_auth WHERE id = 1')
+      .first<AdminAuthRow>();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Authorizes admin requests via either:
+ * 1) Master Cloudflare Secret `ADMIN_TOKEN` (always works as recovery / API key), OR
+ * 2) Signed 30-day session token obtained from `POST /api/v1/admin/login`.
+ */
+export async function isAuthorizedAdminAsync(request: Request, env: Env): Promise<boolean> {
+  if (isAuthorizedAdmin(request, env)) return true;
+  const header = request.headers.get('Authorization') ?? '';
+  if (!header.startsWith('Bearer ')) return false;
+  const provided = header.slice('Bearer '.length).trim();
+  if (!provided.startsWith('v1.')) return false;
+  const authRow = await loadAdminAuth(env.DB);
+  const sessionSecret = authRow?.session_secret || 'default-session';
+  return verifyAdminSessionToken(provided, env, sessionSecret);
+}
+
 /**
  * Atomic single-statement sliding-window rate limiter backed by D1 SQLite.
  * Returns true if the request is allowed, false if rate-limited.

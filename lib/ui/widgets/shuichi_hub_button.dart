@@ -178,7 +178,7 @@ class _ShuichiHubSheetBody extends StatelessWidget {
     if (existing != null) {
       Navigator.of(sheetCtx).pop();
       if (hostContext.mounted) {
-        await _showUpdateDialog(hostContext, existing);
+        await showShuichiUpdateDialog(hostContext, existing);
       }
       return;
     }
@@ -194,7 +194,7 @@ class _ShuichiHubSheetBody extends StatelessWidget {
         )) {
       Navigator.of(sheetCtx).pop();
       if (hostContext.mounted) {
-        await _showUpdateDialog(hostContext, release);
+        await showShuichiUpdateDialog(hostContext, release);
       }
       return;
     }
@@ -465,10 +465,11 @@ class _AnnouncementCard extends StatelessWidget {
   }
 }
 
-Future<void> _showUpdateDialog(
+Future<void> showShuichiUpdateDialog(
   BuildContext context,
-  AppReleaseInfo release,
-) async {
+  AppReleaseInfo release, {
+  VoidCallback? onDismissed,
+}) async {
   final primary = Theme.of(context).colorScheme.primary;
   await showDialog<void>(
     context: context,
@@ -514,7 +515,10 @@ Future<void> _showUpdateDialog(
       actions: [
         if (!release.forceUpdate)
           TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
+            onPressed: () {
+              onDismissed?.call();
+              Navigator.of(dialogCtx).pop();
+            },
             child: const Text('稍后'),
           ),
         if (release.mirrorUrl.isNotEmpty && release.downloadUrl.isNotEmpty)

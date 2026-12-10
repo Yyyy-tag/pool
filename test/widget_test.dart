@@ -81,6 +81,19 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
+    // Test new haptic live week slider sheet on Timetable
+    final curWeek = controller.currentTeachingWeek.clamp(1, 20);
+    await tester.tap(find.text('第$curWeek周'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('week_slider_control')), findsOneWidget);
+    final nextBtn = find.byIcon(Icons.add_rounded);
+    final prevBtn = find.byIcon(Icons.remove_rounded);
+    await tester.tap(curWeek < 20 ? nextBtn : prevBtn);
+    await tester.pumpAndSettle();
+    expect(oiiaCalls.where((m) => m == 'tickVibrate').length, greaterThanOrEqualTo(1));
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
     // Tab 2: Empty Rooms — same exact 「池」 Rect + 64px vertical period rail + toast below weekday bar
     await tester.tap(navTab('空教室'));
     await tester.pumpAndSettle();
@@ -101,6 +114,7 @@ void main() {
     expect(find.text('11'), findsAtLeastNWidgets(1));
 
     // Swipe weekday bar left to next week -> rooms stay unchanged until a day is tapped!
+    // Also verify top-right 「池」 button stays at the EXACT same pixel Rect (no squeezing!)
     final initialRoomsCount = controller.emptyRooms.length;
     await tester.drag(
       find.byKey(const ValueKey('empty_room_weekday_pager')),
@@ -108,6 +122,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(controller.emptyRooms.length, initialRoomsCount);
+    expect(tester.getRect(find.byType(ShuichiHubButton)), timetableHubRect);
 
     // Expand an animated wing card ("A栋") and confirm rooms appear smoothly
     await tester.tap(find.text('A栋').first);

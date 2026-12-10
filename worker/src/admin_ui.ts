@@ -1,5 +1,5 @@
 export function renderLandingHtml(repo: string): string {
-  const safeRepo = repo.replace(/[^a-zA-Z0-9_.-/]/g, '');
+  const safeRepo = repo.replace(/[^a-zA-Z0-9_./-]/g, '');
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -28,50 +28,60 @@ export function renderLandingHtml(repo: string): string {
     <div class="head">
       <div class="badge">池</div>
       <div>
-        <h1>水池 (Pool) API</h1>
+        <h1>水池 (Pool) 云端中心</h1>
         <p class="sub">河北水利电力学院校园 App 轻量云服务</p>
       </div>
     </div>
-    <div class="status"><span class="dot"></span>Cloudflare Worker + D1 运行中</div>
+    <div class="status"><span class="dot"></span>服务运行正常 · 零隐私托管</div>
     <div class="btns">
       <a class="btn primary" href="/admin">进入后台管理看板</a>
-      <a class="btn ghost" href="/api/v1/health">查看服务健康状态 (JSON)</a>
-      <a class="btn ghost" href="https://github.com/${safeRepo}/releases" target="_blank" rel="noopener">GitHub Releases 下载页</a>
+      <a class="btn ghost" href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener">下载最新版安装包 (GitHub)</a>
+      <a class="btn ghost" href="https://github.com/${safeRepo}" target="_blank" rel="noopener">访问开源项目主页</a>
     </div>
-    <div class="meta"><span>零隐私托管架构</span><span>${safeRepo}</span></div>
+    <div class="meta"><span>水池 · HBWE</span><span>${safeRepo}</span></div>
   </div>
 </body>
 </html>`;
 }
 
 export function renderAdminHtml(repo: string): string {
-  const safeRepo = repo.replace(/[^a-zA-Z0-9_.-/]/g, '');
+  const safeRepo = repo.replace(/[^a-zA-Z0-9_./-]/g, '');
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>水池 (Pool) 后台管理看板</title>
+  <title>水池 (Pool) 管理看板</title>
   <style>
-    :root{--bg:#F4F7FB;--card:#FFFFFF;--border:#E5EAF2;--text:#0F172A;--muted:#64748B;--primary:#1565C0;--primary-soft:#E8F1FC;--warn:#D97706;--warn-soft:#FEF3C7;--ok:#059669;--ok-soft:#D1FAE5;--err:#DC2626;--err-soft:#FEE2E2}
+    :root{
+      --bg:#F4F7FB;--card:#FFFFFF;--border:#E5EAF2;--text:#0F172A;--muted:#64748B;
+      --primary:#1565C0;--primary-soft:#E8F1FC;--warn:#D97706;--warn-soft:#FEF3C7;
+      --ok:#059669;--ok-soft:#D1FAE5;--err:#DC2626;--err-soft:#FEE2E2;
+      --hm0:#EEF2F7;--hm1:#BFDBFE;--hm2:#60A5FA;--hm3:#2563EB;--hm4:#1E3A8A;
+    }
     *{box-sizing:border-box}
     body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
-    .topbar{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);padding:10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .topbar{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);padding:10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
     .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:16px}
     .logo{width:30px;height:30px;border-radius:9px;background:var(--primary);color:#fff;display:grid;place-items:center;font-weight:900}
-    .wrap{max-width:1040px;margin:0 auto;padding:18px}
+    .wrap{max-width:1060px;margin:0 auto;padding:18px}
     .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:16px}
     .login-box{max-width:420px;margin:64px auto}
-    h2{margin:0 0 12px;font-size:16px;font-weight:800}
-    h3{margin:0 0 10px;font-size:14px;font-weight:700;color:#334155}
+    h2{margin:0 0 10px;font-size:16px;font-weight:800}
     .muted{color:var(--muted);font-size:12.5px}
+    .nowrap{white-space:nowrap}
+    .banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;border-radius:12px;margin-bottom:14px;font-size:13px;font-weight:600}
+    .banner-warn{background:var(--warn-soft);color:#92400E;border:1px solid #FDE68A}
+    .status-strip{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+    .stat-chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border);border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:600;color:#334155}
+    .stat-dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
     .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-    .tab{border:1px solid var(--border);background:#fff;color:#334155;padding:8px 14px;border-radius:10px;font-weight:700;cursor:pointer;font-size:13px}
+    .tab{position:relative;border:1px solid var(--border);background:#fff;color:#334155;padding:8px 14px;border-radius:10px;font-weight:700;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px}
     .tab.active{background:var(--primary);border-color:var(--primary);color:#fff}
+    .tab .badge-cnt{background:var(--err);color:#fff;border-radius:999px;padding:1px 6px;font-size:11px;font-weight:800;line-height:1.3}
     .grid-kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
     @media (max-width:640px){.grid-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
-    .nowrap{white-space:nowrap}
-    .kpi{background:#fff;border:1px solid var(--border);border-radius:14px;padding:14px}
+    .kpi{background:#fff;border:1px solid var(--border);border-radius:14px;padding:14px 16px}
     .kpi .label{font-size:12px;color:var(--muted)}
     .kpi .val{font-size:26px;font-weight:900;margin-top:4px;color:var(--text)}
     .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
@@ -90,16 +100,30 @@ export function renderAdminHtml(repo: string): string {
     .btn-ghost{background:#F1F5F9;color:#334155}
     .btn-ok{background:var(--ok-soft);color:var(--ok)}
     .btn-warn{background:var(--warn-soft);color:var(--warn)}
-    .btn-err{background:var(--err-soft);color:var(--err)}
     .btn-sm{padding:5px 10px;font-size:12px;border-radius:8px}
+    /* GitHub-style DAU Heatmap */
+    .hm-wrap{overflow-x:auto;padding-bottom:6px}
+    .hm-months{display:grid;grid-auto-flow:column;grid-auto-columns:15px;gap:4px;margin-left:28px;margin-bottom:4px;font-size:11px;color:var(--muted);height:16px}
+    .hm-body{display:flex;align-items:flex-start;gap:6px}
+    .hm-days{display:grid;grid-template-rows:repeat(7,15px);gap:4px;font-size:10.5px;color:var(--muted);width:22px;text-align:right;line-height:15px}
+    .hm-grid{display:grid;grid-template-rows:repeat(7,15px);grid-auto-flow:column;grid-auto-columns:15px;gap:4px}
+    .hm-cell{width:15px;height:15px;border-radius:3.5px;cursor:pointer;transition:transform .1s ease,box-shadow .1s ease}
+    .hm-cell:hover,.hm-cell.selected{transform:scale(1.18);box-shadow:0 0 0 2px rgba(21,101,192,.35)}
+    .hm-0{background:var(--hm0)} .hm-1{background:var(--hm1)} .hm-2{background:var(--hm2)} .hm-3{background:var(--hm3)} .hm-4{background:var(--hm4)}
+    .hm-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--muted)}
+    .hm-legend{display:inline-flex;align-items:center;gap:4px}
+    .hm-legend span{width:12px;height:12px;border-radius:3px;display:inline-block}
+    .hm-detail{font-weight:700;color:var(--text)}
+    /* Bars & mini chart */
     .bar-item{margin-bottom:9px}
     .bar-head{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px}
     .bar-track{height:8px;border-radius:999px;background:#EEF2F7;overflow:hidden}
     .bar-fill{height:100%;background:var(--primary);border-radius:999px}
-    .chart{display:flex;align-items:flex-end;gap:4px;height:120px;padding-top:12px;border-bottom:1px solid var(--border);overflow-x:auto}
-    .chart-col{flex:1;min-width:14px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
-    .chart-bar{width:100%;max-width:22px;background:var(--primary);border-radius:4px 4px 0 0;min-height:2px}
-    .chart-lbl{font-size:10px;color:var(--muted);margin-top:4px;white-space:nowrap}
+    .chart{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:14px;border-bottom:1px solid var(--border);overflow-x:auto}
+    .chart-col{flex:1;min-width:22px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+    .chart-val{font-size:10px;color:var(--muted);margin-bottom:3px}
+    .chart-bar{width:100%;max-width:26px;background:var(--primary);border-radius:5px 5px 0 0;min-height:3px}
+    .chart-lbl{font-size:10.5px;color:var(--muted);margin-top:4px;white-space:nowrap}
     .item{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:#FCFDFE}
     .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;margin-right:6px}
     .pill-blue{background:var(--primary-soft);color:var(--primary)}
@@ -107,6 +131,10 @@ export function renderAdminHtml(repo: string): string {
     .pill-warn{background:var(--warn-soft);color:var(--warn)}
     .pill-err{background:var(--err-soft);color:var(--err)}
     .pill-gray{background:#E2E8F0;color:#475569}
+    .guide-box{background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;color:#334155}
+    .sec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+    .sec-item{background:#F8FAFC;border:1px solid var(--border);border-radius:12px;padding:10px 12px;font-size:12.5px}
+    .sec-item strong{display:block;margin-bottom:2px;color:var(--text)}
     pre{background:#0F172A;color:#E2E8F0;padding:10px;border-radius:10px;font-size:11.5px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
     .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#0F172A;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;display:none;z-index:50;box-shadow:0 8px 20px rgba(0,0,0,.2)}
     .hidden{display:none!important}
@@ -114,7 +142,7 @@ export function renderAdminHtml(repo: string): string {
 </head>
 <body>
   <div class="topbar">
-    <div class="brand"><div class="logo">池</div><span>水池 (Pool) 后台看板</span></div>
+    <div class="brand"><div class="logo">池</div><span class="nowrap">水池 (Pool) 管理看板</span></div>
     <div class="row" style="flex:0 0 auto;flex-wrap:nowrap">
       <a class="nowrap" href="https://github.com/${safeRepo}/releases" target="_blank" rel="noopener" style="text-decoration:none;color:var(--primary);font-weight:700;font-size:13px">GitHub Releases</a>
       <button id="btnRefresh" class="btn-soft btn-sm nowrap hidden" onclick="refreshAll()">刷新</button>
@@ -126,41 +154,64 @@ export function renderAdminHtml(repo: string): string {
     <!-- Login View -->
     <div id="loginView" class="card login-box">
       <h2>管理员登录</h2>
-      <p class="muted">请输入 Cloudflare Worker Secret 中配置的 <code>ADMIN_TOKEN</code>。令牌仅保存在当前浏览器本地，不会上传第三方。</p>
-      <label for="tokenInput">ADMIN_TOKEN</label>
-      <input id="tokenInput" type="password" placeholder="pool_adm_..." onkeydown="if(event.key==='Enter')doLogin()" />
+      <p class="muted">支持输入你<strong>自设的管理密码</strong>，或初始管理员令牌（登录后可在「全局设置」随时改成好记的密码，本设备免重复输入 30 天）。</p>
+      <label for="tokenInput">管理密码 / 管理员令牌</label>
+      <input id="tokenInput" type="password" placeholder="输入密码或 pool_adm_..." onkeydown="if(event.key==='Enter')doLogin()" />
       <div style="margin-top:14px">
-        <button class="btn-primary" style="width:100%" onclick="doLogin()">进入看板</button>
+        <button id="btnLogin" class="btn-primary" style="width:100%" onclick="doLogin()">登录看板</button>
       </div>
       <p id="loginErr" class="muted" style="color:var(--err);margin-top:10px"></p>
     </div>
 
     <!-- Main Dashboard -->
     <div id="appView" class="hidden">
+      <div id="pwSuggestBanner" class="banner banner-warn hidden">
+        <span>你目前仍在使用随机令牌登录，建议去设置一个好记的自定义管理密码。</span>
+        <button class="btn-warn btn-sm nowrap" onclick="switchTab('settings')">去设置密码</button>
+      </div>
+
+      <div id="liveStatusStrip" class="status-strip"></div>
+
       <div class="tabs">
         <button class="tab active" data-tab="stats" onclick="switchTab('stats')">数据概览</button>
         <button class="tab" data-tab="releases" onclick="switchTab('releases')">版本推送</button>
         <button class="tab" data-tab="announcements" onclick="switchTab('announcements')">校园公告</button>
-        <button class="tab" data-tab="feedbacks" onclick="switchTab('feedbacks')">用户反馈</button>
-        <button class="tab" data-tab="config" onclick="switchTab('config')">热配置</button>
+        <button class="tab" data-tab="feedbacks" onclick="switchTab('feedbacks')">用户反馈 <span id="fbBadge" class="badge-cnt hidden">0</span></button>
+        <button class="tab" data-tab="settings" onclick="switchTab('settings')">全局设置</button>
       </div>
 
-      <!-- TAB 1: Stats -->
+      <!-- TAB 1: Stats & Heatmap -->
       <section id="tab-stats">
         <div class="grid-kpi" id="kpiGrid"></div>
+
         <div class="card">
-          <h2>近 30 天日活趋势 (DAU · 北京时间)</h2>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+            <h2 style="margin:0">近半年日活热力图（GitHub 风格 · 北京时间）</h2>
+            <span class="muted" id="hmSummary">最近 26 周</span>
+          </div>
+          <div class="hm-wrap">
+            <div id="hmMonths" class="hm-months"></div>
+            <div class="hm-body">
+              <div class="hm-days">
+                <span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span>
+              </div>
+              <div id="hmGrid" class="hm-grid"></div>
+            </div>
+          </div>
+          <div class="hm-foot">
+            <span id="hmDetail" class="hm-detail">悬停或点击任意色块查看当日活跃人数</span>
+            <span class="hm-legend">少 <span class="hm-0"></span><span class="hm-1"></span><span class="hm-2"></span><span class="hm-3"></span><span class="hm-4"></span> 多</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>近 14 天日活走势</h2>
           <div id="trendChart" class="chart"></div>
         </div>
+
         <div class="grid-2">
-          <div class="card">
-            <h2>版本分布</h2>
-            <div id="versionBars"></div>
-          </div>
-          <div class="card">
-            <h2>平台分布</h2>
-            <div id="platformBars"></div>
-          </div>
+          <div class="card"><h2>版本分布</h2><div id="versionBars"></div></div>
+          <div class="card"><h2>平台分布</h2><div id="platformBars"></div></div>
         </div>
       </section>
 
@@ -168,41 +219,25 @@ export function renderAdminHtml(repo: string): string {
       <section id="tab-releases" class="hidden">
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-            <h2 style="margin:0">APK 国内下载镜像（自动生效）</h2>
-            <button class="btn-soft btn-sm" onclick="previewBootstrap()">预览 App 实时下发结果</button>
-          </div>
-          <p class="muted" style="margin-top:0">无需进入 Cloudflare 后台：点选即可切换全校同学下载 GitHub APK 时自动拼接的国内加速前缀（留空则直连 GitHub）。</p>
-          <div class="row" style="margin-bottom:10px">
-            <input id="mirrorPrefixInput" placeholder="https://ghfast.top/" />
-            <button class="btn-primary nowrap" style="flex:0 0 auto" onclick="saveMirrorPrefix()">保存镜像前缀</button>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn-soft btn-sm" onclick="setMirrorPreset('https://ghfast.top/')">ghfast.top（推荐）</button>
-            <button class="btn-soft btn-sm" onclick="setMirrorPreset('https://gh-proxy.com/')">gh-proxy.com（备用）</button>
-            <button class="btn-ghost btn-sm" onclick="setMirrorPreset('')">关闭镜像（直连 GitHub）</button>
-          </div>
-          <pre id="bootstrapPreview" class="hidden"></pre>
-        </div>
-
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-            <h2 style="margin:0">推送 / 覆盖新版本</h2>
+            <h2 style="margin:0">推送新版本更新</h2>
             <button class="btn-soft btn-sm" onclick="prefillFromGitHub()">从 GitHub 最新 Release 自动填充</button>
           </div>
-          <p class="muted" style="margin-top:0">若此表无启用记录，App 会自动使用 GitHub Releases 最新版本；在此发布一条启用记录后，可立即推送更新、配置国内加速镜像或开启强制更新。</p>
+          <div class="guide-box">
+            <strong>平时发版很简单：</strong>① GitHub 发布新版本后，App 会自动识别并走国内镜像下载；② 如果想<strong>改更新文案、换加速链接或强制更新</strong>，点右上角「自动填充」修改后点「发布」即可秒级生效。
+          </div>
           <div class="row">
-            <div><label>版本号 *</label><input id="relVer" placeholder="例如 2.1.18" /></div>
-            <div><label>Build 号 (pubspec +后面的数字)</label><input id="relBuild" type="number" placeholder="例如 25" /></div>
-            <div><label>最低支持 Build (低于则强更)</label><input id="relMinBuild" type="number" value="0" /></div>
+            <div><label>版本号 *</label><input id="relVer" placeholder="例如 2.1.20" /></div>
+            <div><label>Build 号（选填）</label><input id="relBuild" type="number" placeholder="例如 27" /></div>
+            <div><label>最低支持 Build（低于则强制更新）</label><input id="relMinBuild" type="number" value="0" /></div>
           </div>
           <label>APK 下载直链 (https://) *</label>
-          <input id="relDownload" placeholder="https://github.com/${safeRepo}/releases/download/v2.1.18/shuichi-v2.1.18.apk" />
-          <label>国内镜像加速链接（选填，客户端优先使用）</label>
-          <input id="relMirror" placeholder="https://dl.yourdomain.com/shuichi-v2.1.18.apk" />
-          <label>更新日志（支持多行）</label>
-          <textarea id="relNotes" placeholder="- 修复已知问题&#10;- 优化课表与空教室体验"></textarea>
+          <input id="relDownload" placeholder="https://github.com/${safeRepo}/releases/download/v2.1.20/shuichi-v2.1.20.apk" />
+          <label>专属国内加速链接（留空则自动使用全局镜像前缀）</label>
+          <input id="relMirror" placeholder="留空自动拼接全局镜像" />
+          <label>更新内容（同学在更新弹窗中看到的文字）</label>
+          <textarea id="relNotes" placeholder="- 课表和空教室新增震动滑动条切周&#10;- 优化启动速度与问题修复"></textarea>
           <div class="row">
-            <label class="check-row"><input id="relForce" type="checkbox" />强制更新（不可跳过）</label>
+            <label class="check-row"><input id="relForce" type="checkbox" />强制更新（弹窗不可点稍后关闭）</label>
             <label class="check-row"><input id="relActive" type="checkbox" checked />立即生效</label>
           </div>
           <div style="margin-top:14px">
@@ -210,7 +245,7 @@ export function renderAdminHtml(repo: string): string {
           </div>
         </div>
         <div class="card">
-          <h2>已登记版本列表</h2>
+          <h2>已登记版本记录</h2>
           <div id="releasesList"></div>
         </div>
       </section>
@@ -218,27 +253,29 @@ export function renderAdminHtml(repo: string): string {
       <!-- TAB 3: Announcements -->
       <section id="tab-announcements" class="hidden">
         <div class="card">
-          <h2>发布 / 编辑校园公告</h2>
-          <p class="muted" style="margin-top:0">生效中的最新一条公告将轻量展示在 App 右上角「池」水池中心顶部（无公告时不占位）。</p>
+          <h2>发布校园公告</h2>
+          <p class="muted" style="margin-top:0">生效中的最新一条公告会轻量展示在 App 右上角「池」水池中心顶部，点「下线」即可随时撤回。</p>
           <div class="row">
-            <div><label>公告 ID（留空自动生成，同 ID 则覆盖更新）</label><input id="annId" placeholder="例如 jwxt-maint-202612" /></div>
-            <div><label>级别</label><select id="annLevel"><option value="info">普通通知 (蓝)</option><option value="warn">重要提醒 (橙)</option></select></div>
+            <div><label>公告标题 *</label><input id="annTitle" placeholder="例如 教务系统今晚 23:00 例行维护" /></div>
+            <div style="flex:0 0 180px"><label>提醒样式</label><select id="annLevel"><option value="info">普通通知（蓝色）</option><option value="warn">重要提醒（橙色）</option></select></div>
           </div>
-          <label>公告标题 *</label>
-          <input id="annTitle" placeholder="例如 教务系统今晚 23:00 例行维护" />
-          <label>正文内容</label>
+          <label>公告正文</label>
           <textarea id="annBody" placeholder="维护期间可离线查看已缓存的课表、考试和成绩。"></textarea>
           <div class="row">
             <div><label>点击跳转链接（选填）</label><input id="annLink" placeholder="https://..." /></div>
-            <div><label>自动失效时间 ISO（选填，UTC）</label><input id="annEnds" placeholder="2026-12-31T16:00:00Z" /></div>
+            <div><label>自动过期时间（选填，留空则一直展示直到手动下线）</label><input id="annEndsLocal" type="datetime-local" /></div>
           </div>
-          <label class="check-row"><input id="annActive" type="checkbox" checked />立即展示</label>
-          <div style="margin-top:14px">
-            <button class="btn-primary" onclick="saveAnnouncement()">保存公告</button>
+          <input id="annId" type="hidden" />
+          <div class="row" style="margin-top:10px">
+            <label class="check-row" style="margin:0"><input id="annActive" type="checkbox" checked />保存后立即展示</label>
+            <div style="flex:0 0 auto;display:flex;gap:8px">
+              <button class="btn-ghost btn-sm" onclick="resetAnnForm()">清空表单</button>
+              <button class="btn-primary" onclick="saveAnnouncement()">保存并发布公告</button>
+            </div>
           </div>
         </div>
         <div class="card">
-          <h2>公告历史</h2>
+          <h2>公告记录</h2>
           <div id="annList"></div>
         </div>
       </section>
@@ -247,34 +284,84 @@ export function renderAdminHtml(repo: string): string {
       <section id="tab-feedbacks" class="hidden">
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-            <h2 style="margin:0">应用内用户反馈</h2>
+            <h2 style="margin:0">同学提交的反馈</h2>
             <select id="fbFilter" style="width:auto" onchange="loadFeedbacks()">
               <option value="open">待处理</option>
               <option value="resolved">已解决</option>
               <option value="ignored">已忽略</option>
-              <option value="all">全部</option>
+              <option value="all">全部记录</option>
             </select>
           </div>
           <div id="fbList"></div>
         </div>
       </section>
 
-      <!-- TAB 5: Remote Config -->
-      <section id="tab-config" class="hidden">
+      <!-- TAB 5: Visual Global Settings -->
+      <section id="tab-settings" class="hidden">
         <div class="card">
-          <h2>全局只读热配置</h2>
+          <h2>1. 管理员登录密码</h2>
+          <p class="muted" style="margin-top:0" id="authStatusDesc">可设置一个自己好记的密码（至少 6 位）；加密存储在 D1 中，原 Cloudflare 管理员令牌始终作为应急找回密码保留。</p>
           <div class="row">
-            <div><label>配置键 Key *</label><input id="cfgKey" placeholder="例如 term_start_monday" /></div>
-            <div><label>配置值 Value</label><input id="cfgVal" placeholder="例如 2026-08-31" /></div>
+            <div><label>新管理密码（至少 6 位）</label><input id="newPw1" type="password" placeholder="输入自定义密码" /></div>
+            <div><label>再次确认新密码</label><input id="newPw2" type="password" placeholder="再次输入确认" /></div>
           </div>
-          <div style="margin-top:14px">
-            <button class="btn-primary" onclick="saveConfig()">保存配置</button>
+          <div style="margin-top:12px">
+            <button class="btn-primary" onclick="saveCustomPassword()">保存自定义密码</button>
           </div>
         </div>
+
         <div class="card">
-          <h2>当前配置项</h2>
-          <div id="cfgList"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+            <h2 style="margin:0">2. APK 国内下载加速镜像</h2>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn-soft btn-sm" onclick="testMirrorLive()">一键检测当前镜像</button>
+              <button class="btn-ghost btn-sm" onclick="previewBootstrap()">预览 App 实时下发</button>
+            </div>
+          </div>
+          <p class="muted" style="margin-top:0">同学点击「加速下载」时会自动拼接此前缀。如果某个公益镜像维护了，在这里点一下切换到备用镜像，全校立刻生效，无需重新发版。</p>
+          <div class="row" style="margin-bottom:10px">
+            <input id="mirrorPrefixInput" placeholder="https://ghfast.top/" />
+            <button class="btn-primary nowrap" style="flex:0 0 auto" onclick="saveMirrorPrefix()">保存镜像</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn-soft btn-sm" onclick="setMirrorPreset('https://ghfast.top/')">ghfast.top（主推）</button>
+            <button class="btn-soft btn-sm" onclick="setMirrorPreset('https://gh-proxy.com/')">gh-proxy.com（备用）</button>
+            <button class="btn-ghost btn-sm" onclick="setMirrorPreset('')">关闭镜像（直连 GitHub）</button>
+          </div>
+          <div id="mirrorTestResult" class="muted" style="margin-top:10px"></div>
+          <pre id="bootstrapPreview" class="hidden"></pre>
         </div>
+
+        <div class="card">
+          <h2>3. 开学第一周周一（全校参考日期）</h2>
+          <p class="muted" style="margin-top:0">供后续版本自动校准新学期第 1 周使用，不用记格式，直接点日历选周一即可。</p>
+          <div class="row">
+            <div style="max-width:260px"><input id="termStartDateInput" type="date" /></div>
+            <div style="flex:0 0 auto"><button class="btn-primary" onclick="saveTermStartDate()">保存日期</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>4. 当前安全与防攻击状态</h2>
+          <div class="sec-grid">
+            <div class="sec-item"><strong>免费额度零扣费</strong>Worker / D1 免费版超额自动限流，不会产生天价账单。</div>
+            <div class="sec-item"><strong>登录与接口防刷</strong>登录 15 分钟限错 8 次；反馈每小时限 5 次；心跳每小时限 30 次。</div>
+            <div class="sec-item"><strong>业务完全解耦</strong>教务/二课/四六级直连官网，云端即使遭攻击也不影响查课查成绩。</div>
+            <div class="sec-item"><strong>全链路零隐私</strong>学号、密码、Cookie 永不离开手机本地，日志自动二次脱敏。</div>
+          </div>
+        </div>
+
+        <details class="card" style="padding:14px 18px">
+          <summary style="cursor:pointer;font-weight:700;color:#475569">高级：查看 / 编辑原始键值配置</summary>
+          <div style="margin-top:12px">
+            <div class="row">
+              <div><label>键 Key</label><input id="cfgKey" placeholder="例如 download_mirror_prefix" /></div>
+              <div><label>值 Value</label><input id="cfgVal" placeholder="配置值" /></div>
+            </div>
+            <div style="margin-top:10px;margin-bottom:14px"><button class="btn-soft btn-sm" onclick="saveConfig()">保存键值</button></div>
+            <div id="cfgList"></div>
+          </div>
+        </details>
       </section>
     </div>
   </div>
@@ -295,7 +382,7 @@ export function renderAdminHtml(repo: string): string {
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(window._t);
-      window._t = setTimeout(() => el.style.display = 'none', 2600);
+      window._t = setTimeout(() => el.style.display = 'none', 2800);
     }
     async function api(path, opts = {}) {
       const res = await fetch(path, {
@@ -309,7 +396,7 @@ export function renderAdminHtml(repo: string): string {
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
         logout();
-        throw new Error('令牌无效或已失效，请重新登录');
+        throw new Error('登录已失效，请重新输入密码');
       }
       if (!res.ok || data.ok === false) {
         throw new Error(data?.error?.message || ('请求失败 (' + res.status + ')'));
@@ -320,16 +407,30 @@ export function renderAdminHtml(repo: string): string {
     async function doLogin() {
       const val = document.getElementById('tokenInput').value.trim();
       const errEl = document.getElementById('loginErr');
+      const btn = document.getElementById('btnLogin');
       errEl.textContent = '';
-      if (!val) { errEl.textContent = '请输入 ADMIN_TOKEN'; return; }
-      token = val;
+      if (!val) { errEl.textContent = '请输入管理密码或管理员令牌'; return; }
+      btn.disabled = true;
+      btn.textContent = '验证中...';
       try {
-        await api('/api/v1/admin/stats?days=30');
+        const res = await fetch('/api/v1/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: val }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data?.error?.message || '密码不正确');
+        }
+        token = data.token;
         localStorage.setItem(TOKEN_KEY, token);
+        document.getElementById('tokenInput').value = '';
         showApp();
       } catch (e) {
-        token = '';
         errEl.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '登录看板';
       }
     }
 
@@ -352,42 +453,162 @@ export function renderAdminHtml(repo: string): string {
 
     function switchTab(name) {
       document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-      ['stats','releases','announcements','feedbacks','config'].forEach(t => {
+      ['stats','releases','announcements','feedbacks','settings'].forEach(t => {
         document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
       });
     }
 
     async function refreshAll() {
       try {
-        await Promise.all([loadStats(), loadReleases(), loadAnnouncements(), loadFeedbacks(), loadConfig()]);
+        await Promise.all([
+          loadStats(),
+          loadReleases(),
+          loadAnnouncements(),
+          loadFeedbacks(),
+          loadConfig(),
+          loadAuthStatus(),
+          loadLiveStrip(),
+        ]);
       } catch (e) {
         toast(e.message);
       }
     }
 
+    async function loadLiveStrip() {
+      try {
+        const res = await fetch('/api/v1/bootstrap?version=0.0.0&build=0&platform=android');
+        const b = await res.json();
+        const ver = b.latestRelease ? ('v' + b.latestRelease.version + (b.latestRelease.source === 'd1' ? ' (看板覆盖)' : ' (GitHub)')) : '未发布';
+        const ann = b.announcement ? ('展示中：' + b.announcement.title) : '当前无公告';
+        const mir = b.remoteConfig?.download_mirror_prefix ? b.remoteConfig.download_mirror_prefix.replace(/^https?:\\/\\//, '').replace(/\\/$/, '') : '直连 GitHub';
+        document.getElementById('liveStatusStrip').innerHTML =
+          '<span class="stat-chip"><span class="stat-dot"></span>线上版本：' + esc(ver) + '</span>' +
+          '<span class="stat-chip">加速镜像：' + esc(mir) + '</span>' +
+          '<span class="stat-chip">公告：' + esc(ann) + '</span>';
+      } catch {}
+    }
+
+    async function loadAuthStatus() {
+      const d = await api('/api/v1/admin/auth-status');
+      const banner = document.getElementById('pwSuggestBanner');
+      const desc = document.getElementById('authStatusDesc');
+      if (d.hasCustomPassword) {
+        banner.classList.add('hidden');
+        desc.innerHTML = '<span class="pill pill-ok">已启用自定义密码</span> 上次修改：' + esc((d.updatedAt || '').slice(0,19).replace('T',' ')) + '（原管理员令牌仍可作找回密码）。';
+      } else {
+        banner.classList.remove('hidden');
+      }
+    }
+
+    async function saveCustomPassword() {
+      const p1 = document.getElementById('newPw1').value.trim();
+      const p2 = document.getElementById('newPw2').value.trim();
+      if (p1.length < 6) { toast('密码至少需要 6 位字符'); return; }
+      if (p1 !== p2) { toast('两次输入的密码不一致'); return; }
+      try {
+        const d = await api('/api/v1/admin/password', {
+          method: 'POST',
+          body: JSON.stringify({ newPassword: p1 }),
+        });
+        if (d.token) {
+          token = d.token;
+          localStorage.setItem(TOKEN_KEY, token);
+        }
+        document.getElementById('newPw1').value = '';
+        document.getElementById('newPw2').value = '';
+        toast('自定义密码已保存，以后直接用新密码登录即可');
+        await loadAuthStatus();
+      } catch (e) { toast(e.message); }
+    }
+
+    function renderHeatmap(todayStr, trendRows) {
+      const map = {};
+      let maxVal = 0;
+      let activeDays = 0;
+      let totalPings = 0;
+      for (const r of trendRows) {
+        const v = Number(r.dau || 0);
+        map[r.day] = v;
+        if (v > maxVal) maxVal = v;
+        if (v > 0) { activeDays++; totalPings += v; }
+      }
+      const [ty, tm, td] = todayStr.split('-').map(Number);
+      const todayUtc = new Date(Date.UTC(ty, tm - 1, td));
+      const todayDow = (todayUtc.getUTCDay() + 6) % 7; // Mon=0..Sun=6
+      const totalWeeks = 26;
+      const startUtc = new Date(todayUtc.getTime() - ((totalWeeks - 1) * 7 + todayDow) * 86400000);
+      const weekNames = ['周一','周二','周三','周四','周五','周六','周日'];
+
+      const cells = [];
+      const monthHeaders = [];
+      let prevMonth = -1;
+      for (let w = 0; w < totalWeeks; w++) {
+        const weekMon = new Date(startUtc.getTime() + w * 7 * 86400000);
+        const m = weekMon.getUTCMonth() + 1;
+        monthHeaders.push('<span>' + (m !== prevMonth ? (m + '月') : '') + '</span>');
+        prevMonth = m;
+        for (let d = 0; d < 7; d++) {
+          const cur = new Date(startUtc.getTime() + (w * 7 + d) * 86400000);
+          const iso = cur.toISOString().slice(0, 10);
+          const isFuture = cur.getTime() > todayUtc.getTime();
+          const val = map[iso] || 0;
+          let lv = 0;
+          if (val > 0) {
+            if (maxVal <= 4) lv = Math.min(4, val);
+            else lv = Math.min(4, Math.ceil((val / maxVal) * 4));
+          }
+          const label = iso + '（' + weekNames[d] + '）· ' + val + ' 人活跃';
+          cells.push(
+            '<div class="hm-cell hm-' + lv + '"' +
+            (isFuture ? ' style="opacity:.25;pointer-events:none"' : '') +
+            ' title="' + esc(label) + '"' +
+            ' onmouseenter="showHmTip(this,\\'' + esc(label) + '\\')"' +
+            ' onclick="showHmTip(this,\\'' + esc(label) + '\\')"></div>'
+          );
+        }
+      }
+      document.getElementById('hmMonths').innerHTML = monthHeaders.join('');
+      document.getElementById('hmGrid').innerHTML = cells.join('');
+      document.getElementById('hmSummary').textContent = '近半年有活跃 ' + activeDays + ' 天 · 累计日活 ' + totalPings + ' 人次';
+    }
+
+    function showHmTip(el, text) {
+      document.querySelectorAll('.hm-cell.selected').forEach(x => x.classList.remove('selected'));
+      if (el) el.classList.add('selected');
+      document.getElementById('hmDetail').textContent = text;
+    }
+
     async function loadStats() {
-      const d = await api('/api/v1/admin/stats?days=30');
+      const d = await api('/api/v1/admin/stats?days=182');
       const s = d.summary || {};
+      const openCnt = Number(s.openFeedbacks ?? 0);
+      const fbBadge = document.getElementById('fbBadge');
+      fbBadge.textContent = String(openCnt);
+      fbBadge.classList.toggle('hidden', openCnt <= 0);
+
       const kpis = [
         ['累计装机', s.totalInstalls ?? 0],
-        ['今日 DAU', s.todayDau ?? 0],
-        ['昨日 DAU', s.yesterdayDau ?? 0],
-        ['近 7 日 WAU', s.wau ?? 0],
-        ['近 30 日 MAU', s.mau ?? 0],
-        ['待处理反馈', s.openFeedbacks ?? 0],
+        ['今日活跃 (DAU)', s.todayDau ?? 0],
+        ['昨日活跃', s.yesterdayDau ?? 0],
+        ['近 7 日活跃 (WAU)', s.wau ?? 0],
+        ['近 30 日活跃 (MAU)', s.mau ?? 0],
+        ['待处理反馈', openCnt],
       ];
       document.getElementById('kpiGrid').innerHTML = kpis.map(([l, v]) =>
         '<div class="kpi"><div class="label">' + esc(l) + '</div><div class="val">' + esc(v) + '</div></div>'
       ).join('');
 
-      const trend = d.dailyTrend || [];
-      const maxDau = Math.max(1, ...trend.map(x => x.dau || 0));
-      document.getElementById('trendChart').innerHTML = trend.length
-        ? trend.map(x => {
-            const h = Math.max(4, Math.round(((x.dau || 0) / maxDau) * 86));
-            return '<div class="chart-col" title="' + esc(x.day) + ': ' + esc(x.dau) + '"><div class="chart-bar" style="height:' + h + 'px"></div><div class="chart-lbl">' + esc(x.day.slice(5)) + '</div></div>';
+      const allTrend = d.dailyTrend || [];
+      renderHeatmap(d.day || new Date().toISOString().slice(0, 10), allTrend);
+
+      const recent14 = allTrend.slice(-14);
+      const maxDau = Math.max(1, ...recent14.map(x => x.dau || 0));
+      document.getElementById('trendChart').innerHTML = recent14.length
+        ? recent14.map(x => {
+            const h = Math.max(4, Math.round(((x.dau || 0) / maxDau) * 72));
+            return '<div class="chart-col" title="' + esc(x.day) + ': ' + esc(x.dau) + '"><div class="chart-val">' + esc(x.dau) + '</div><div class="chart-bar" style="height:' + h + 'px"></div><div class="chart-lbl">' + esc(x.day.slice(5)) + '</div></div>';
           }).join('')
-        : '<div class="muted" style="padding:20px 0">暂无活跃记录（App 接入后每日自动上报）</div>';
+        : '<div class="muted" style="padding:20px 0">暂无活跃记录（同学打开新版 App 后每日自动上报一次）</div>';
 
       renderBars('versionBars', d.versions || [], 'version');
       renderBars('platformBars', d.platforms || [], 'platform');
@@ -401,6 +622,63 @@ export function renderAdminHtml(repo: string): string {
         const pct = Math.round(((r.count || 0) / total) * 100);
         return '<div class="bar-item"><div class="bar-head"><span>' + esc(r[key] || 'unknown') + '</span><span>' + esc(r.count) + ' (' + pct + '%)</span></div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></div>';
       }).join('');
+    }
+
+    async function testMirrorLive() {
+      const prefix = document.getElementById('mirrorPrefixInput').value.trim();
+      const box = document.getElementById('mirrorTestResult');
+      box.textContent = '正在检测镜像连通性...';
+      try {
+        const d = await api('/api/v1/admin/check-mirror', {
+          method: 'POST',
+          body: JSON.stringify({ prefix }),
+        });
+        if (d.reachable) {
+          box.innerHTML = '<span class="pill pill-ok">可用</span> HTTP ' + esc(d.status) + ' · 耗时 ' + esc(d.latencyMs) + 'ms · 实测地址：<code>' + esc(d.testUrl) + '</code>';
+        } else {
+          box.innerHTML = '<span class="pill pill-err">不可用</span> 状态 ' + esc(d.status) + ' ' + esc(d.error || '') + ' · 建议切换其他镜像';
+        }
+      } catch (e) { box.textContent = e.message; }
+    }
+
+    async function previewBootstrap() {
+      try {
+        const res = await fetch('/api/v1/bootstrap?version=0.0.0&build=0&platform=android');
+        const data = await res.json();
+        const pre = document.getElementById('bootstrapPreview');
+        pre.textContent = JSON.stringify(data, null, 2);
+        pre.classList.remove('hidden');
+        toast('已拉取 App 当前实时下发内容');
+      } catch (e) { toast(e.message); }
+    }
+
+    function setMirrorPreset(val) {
+      document.getElementById('mirrorPrefixInput').value = val;
+      saveMirrorPrefix();
+    }
+
+    async function saveMirrorPrefix() {
+      const val = document.getElementById('mirrorPrefixInput').value.trim();
+      try {
+        await api('/api/v1/admin/config', {
+          method: 'PUT',
+          body: JSON.stringify({ key: 'download_mirror_prefix', value: val }),
+        });
+        toast(val ? '已切换镜像为 ' + val : '已切换为直连 GitHub');
+        await Promise.all([loadConfig(), loadLiveStrip()]);
+      } catch (e) { toast(e.message); }
+    }
+
+    async function saveTermStartDate() {
+      const val = document.getElementById('termStartDateInput').value.trim();
+      try {
+        await api('/api/v1/admin/config', {
+          method: 'PUT',
+          body: JSON.stringify({ key: 'term_start_monday', value: val }),
+        });
+        toast(val ? '已保存开学第一周参考日期：' + val : '已清空参考日期');
+        await loadConfig();
+      } catch (e) { toast(e.message); }
     }
 
     async function prefillFromGitHub() {
@@ -421,7 +699,7 @@ export function renderAdminHtml(repo: string): string {
       cachedReleases = d.items || [];
       const el = document.getElementById('releasesList');
       if (!cachedReleases.length) {
-        el.innerHTML = '<div class="muted">尚未在 D1 手动登记版本（客户端当前自动同步 GitHub Releases 最新版本）</div>';
+        el.innerHTML = '<div class="muted">当前直接自动同步 GitHub Releases 最新版本（无需手动登记即可正常检查更新）。</div>';
         return;
       }
       el.innerHTML = cachedReleases.map((r, idx) =>
@@ -463,39 +741,56 @@ export function renderAdminHtml(repo: string): string {
         await api('/api/v1/admin/releases', {
           method: 'POST',
           body: JSON.stringify({
-            version: r.version,
-            buildNumber: r.build_number,
-            notes: r.notes,
-            downloadUrl: r.download_url,
-            mirrorUrl: r.mirror_url,
-            minSupportedBuild: r.min_supported_build,
-            forceUpdate: !!r.force_update,
+            version: r.version, buildNumber: r.build_number, notes: r.notes,
+            downloadUrl: r.download_url, mirrorUrl: r.mirror_url,
+            minSupportedBuild: r.min_supported_build, forceUpdate: !!r.force_update,
             isActive: !r.is_active,
           }),
         });
         toast(r.is_active ? '已停用 v' + r.version : '已启用 v' + r.version);
-        await loadReleases();
+        await Promise.all([loadReleases(), loadLiveStrip()]);
       } catch (e) { toast(e.message); }
     }
 
     async function saveRelease() {
+      const ver = document.getElementById('relVer').value.trim();
+      const dl = document.getElementById('relDownload').value.trim();
+      if (!ver || !dl.startsWith('https://')) { toast('请填写正确的版本号和 https:// 下载链接'); return; }
       try {
         await api('/api/v1/admin/releases', {
           method: 'POST',
           body: JSON.stringify({
-            version: document.getElementById('relVer').value.trim(),
+            version: ver,
             buildNumber: Number(document.getElementById('relBuild').value || 0),
             minSupportedBuild: Number(document.getElementById('relMinBuild').value || 0),
-            downloadUrl: document.getElementById('relDownload').value.trim(),
+            downloadUrl: dl,
             mirrorUrl: document.getElementById('relMirror').value.trim(),
             notes: document.getElementById('relNotes').value.trim(),
             forceUpdate: document.getElementById('relForce').checked,
             isActive: document.getElementById('relActive').checked,
           }),
         });
-        toast('版本信息已发布');
-        await loadReleases();
+        toast('版本推送已生效');
+        await Promise.all([loadReleases(), loadLiveStrip()]);
       } catch (e) { toast(e.message); }
+    }
+
+    function isoToLocalInput(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      const pad = n => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    }
+
+    function resetAnnForm() {
+      document.getElementById('annId').value = '';
+      document.getElementById('annLevel').value = 'info';
+      document.getElementById('annTitle').value = '';
+      document.getElementById('annBody').value = '';
+      document.getElementById('annLink').value = '';
+      document.getElementById('annEndsLocal').value = '';
+      document.getElementById('annActive').checked = true;
     }
 
     async function loadAnnouncements() {
@@ -509,7 +804,7 @@ export function renderAdminHtml(repo: string): string {
             '<div>' +
               (a.is_active ? '<span class="pill pill-ok">展示中</span>' : '<span class="pill pill-gray">已下线</span>') +
               (a.level === 'warn' ? '<span class="pill pill-warn">提醒</span>' : '<span class="pill pill-blue">通知</span>') +
-              '<strong>' + esc(a.title) + '</strong> <span class="muted">(' + esc(a.id) + ')</span>' +
+              '<strong>' + esc(a.title) + '</strong>' +
             '</div>' +
             '<div style="display:flex;gap:6px">' +
               '<button class="btn-soft btn-sm" onclick="editAnn(' + idx + ')">编辑</button>' +
@@ -517,6 +812,7 @@ export function renderAdminHtml(repo: string): string {
             '</div>' +
           '</div>' +
           (a.body ? '<div style="margin-top:6px;font-size:13px">' + esc(a.body) + '</div>' : '') +
+          (a.ends_at ? '<div class="muted" style="margin-top:4px">自动过期：' + esc(isoToLocalInput(a.ends_at).replace('T',' ')) + '</div>' : '') +
         '</div>'
       ).join('');
     }
@@ -529,7 +825,7 @@ export function renderAdminHtml(repo: string): string {
       document.getElementById('annTitle').value = a.title || '';
       document.getElementById('annBody').value = a.body || '';
       document.getElementById('annLink').value = a.link_url || '';
-      document.getElementById('annEnds').value = a.ends_at || '';
+      document.getElementById('annEndsLocal').value = isoToLocalInput(a.ends_at);
       document.getElementById('annActive').checked = !!a.is_active;
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -545,27 +841,32 @@ export function renderAdminHtml(repo: string): string {
             linkUrl: a.link_url, endsAt: a.ends_at, isActive: !a.is_active,
           }),
         });
-        toast(a.is_active ? '公告已下线' : '公告已上线');
-        await loadAnnouncements();
+        toast(a.is_active ? '公告已下线' : '公告已上线展示');
+        await Promise.all([loadAnnouncements(), loadLiveStrip()]);
       } catch (e) { toast(e.message); }
     }
 
     async function saveAnnouncement() {
+      const title = document.getElementById('annTitle').value.trim();
+      if (!title) { toast('请填写公告标题'); return; }
+      const localEnds = document.getElementById('annEndsLocal').value.trim();
+      const endsAt = localEnds ? new Date(localEnds).toISOString() : '';
       try {
         await api('/api/v1/admin/announcements', {
           method: 'POST',
           body: JSON.stringify({
             id: document.getElementById('annId').value.trim(),
             level: document.getElementById('annLevel').value,
-            title: document.getElementById('annTitle').value.trim(),
+            title,
             body: document.getElementById('annBody').value.trim(),
             linkUrl: document.getElementById('annLink').value.trim(),
-            endsAt: document.getElementById('annEnds').value.trim(),
+            endsAt,
             isActive: document.getElementById('annActive').checked,
           }),
         });
         toast('公告已保存');
-        await loadAnnouncements();
+        resetAnnForm();
+        await Promise.all([loadAnnouncements(), loadLiveStrip()]);
       } catch (e) { toast(e.message); }
     }
 
@@ -605,44 +906,17 @@ export function renderAdminHtml(repo: string): string {
       } catch (e) { toast(e.message); }
     }
 
-    async function previewBootstrap() {
-      try {
-        const res = await fetch('/api/v1/bootstrap?version=2.1.17&build=24&platform=android');
-        const data = await res.json();
-        const pre = document.getElementById('bootstrapPreview');
-        pre.textContent = JSON.stringify(data, null, 2);
-        pre.classList.remove('hidden');
-        toast('已拉取 App 当前实时下发内容');
-      } catch (e) { toast(e.message); }
-    }
-
-    function setMirrorPreset(val) {
-      document.getElementById('mirrorPrefixInput').value = val;
-      saveMirrorPrefix();
-    }
-
-    async function saveMirrorPrefix() {
-      const val = document.getElementById('mirrorPrefixInput').value.trim();
-      try {
-        await api('/api/v1/admin/config', {
-          method: 'PUT',
-          body: JSON.stringify({ key: 'download_mirror_prefix', value: val }),
-        });
-        toast(val ? '已切换镜像前缀为 ' + val : '已切换为直连 GitHub');
-        await loadConfig();
-      } catch (e) { toast(e.message); }
-    }
-
     async function loadConfig() {
       const d = await api('/api/v1/admin/config');
       const items = d.items || [];
       const mirrorRow = items.find(c => c.key === 'download_mirror_prefix');
-      const mirrorInput = document.getElementById('mirrorPrefixInput');
-      if (mirrorInput) {
-        mirrorInput.value = mirrorRow ? mirrorRow.value : 'https://ghfast.top/';
-      }
+      const termRow = items.find(c => c.key === 'term_start_monday');
+      const mi = document.getElementById('mirrorPrefixInput');
+      if (mi) mi.value = mirrorRow ? mirrorRow.value : 'https://ghfast.top/';
+      const ti = document.getElementById('termStartDateInput');
+      if (ti) ti.value = termRow ? termRow.value : '';
       const el = document.getElementById('cfgList');
-      if (!items.length) { el.innerHTML = '<div class="muted">暂无热配置项</div>'; return; }
+      if (!items.length) { el.innerHTML = '<div class="muted">暂无配置项</div>'; return; }
       el.innerHTML = items.map(c =>
         '<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:10px">' +
           '<div><strong>' + esc(c.key) + '</strong> = <code>' + esc(c.value) + '</code></div>' +
@@ -660,13 +934,13 @@ export function renderAdminHtml(repo: string): string {
             value: document.getElementById('cfgVal').value.trim(),
           }),
         });
-        toast('热配置已保存');
-        await loadConfig();
+        toast('配置已保存');
+        await Promise.all([loadConfig(), loadLiveStrip()]);
       } catch (e) { toast(e.message); }
     }
 
     if (token) {
-      api('/api/v1/admin/stats?days=30').then(() => showApp()).catch(() => logout());
+      api('/api/v1/admin/auth-status').then(() => showApp()).catch(() => logout());
     }
   </script>
 </body>
