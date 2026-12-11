@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/captcha_dialog.dart';
-import '../widgets/shuichi_hub_button.dart';
 import '../widgets/sync_status_bar.dart';
 import 'academics_screen.dart';
 import 'empty_room_screen.dart';
@@ -26,8 +23,6 @@ class _MainShellState extends State<MainShell> {
   late AppTabId _activeTab;
   final Set<AppTabId> _mountedTabs = {};
   bool _captchaDialogOpen = false;
-  bool _updateDialogOpen = false;
-  String? _promptedUpdateVersion;
 
   @override
   void initState() {
@@ -61,40 +56,6 @@ class _MainShellState extends State<MainShell> {
         _captchaDialogOpen = false;
       });
     }
-    final update = widget.controller.availableUpdate;
-    if (update != null &&
-        !widget.controller.isDemoMode &&
-        !_captchaDialogOpen &&
-        !_updateDialogOpen &&
-        _promptedUpdateVersion != update.version) {
-      _promptedUpdateVersion = update.version;
-      unawaited(_maybeShowAutoUpdateDialog(update));
-    }
-  }
-
-  Future<void> _maybeShowAutoUpdateDialog(AppReleaseInfo release) async {
-    final shouldShow =
-        await widget.controller.hubService.shouldAutoPromptUpdate(release);
-    if (!shouldShow || !mounted || _captchaDialogOpen || _updateDialogOpen) {
-      return;
-    }
-    _updateDialogOpen = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) {
-        _updateDialogOpen = false;
-        return;
-      }
-      try {
-        await showShuichiUpdateDialog(
-          context,
-          release,
-          onDismissed: () => widget.controller.hubService
-              .markUpdatePromptDismissed(release.version),
-        );
-      } finally {
-        _updateDialogOpen = false;
-      }
-    });
   }
 
   NavigationDestination _destinationFor(AppTabId tab) => switch (tab) {

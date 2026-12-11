@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/constants.dart';
 import '../../models/hub_models.dart';
+import '../../services/app_update_service.dart';
 import '../../state/app_controller.dart';
+import 'app_update_dialog.dart';
+import 'shuichi_toast.dart';
 
 const _externalLauncherChannel = MethodChannel('cn.edu.hbwe.shuichi/launcher');
 
@@ -27,11 +30,7 @@ Future<void> _openUrlOrCopy(BuildContext context, String url) async {
   if (!opened) {
     await Clipboard.setData(ClipboardData(text: target));
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('已复制链接，请在浏览器中打开')),
-        );
+      ShuichiToast.show(context, '已复制链接，请在浏览器中打开');
     }
   }
 }
@@ -50,7 +49,7 @@ class ShuichiHubButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final hasUpdate = controller.availableUpdate != null;
+        final showRedDot = controller.hasHubRedDot;
         return Tooltip(
           message: '水池中心',
           child: SizedBox(
@@ -88,12 +87,13 @@ class ShuichiHubButton extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (hasUpdate)
+                if (showRedDot)
                   Positioned(
                     right: -1,
                     top: -1,
                     child: IgnorePointer(
                       child: Container(
+                        key: const ValueKey('hub_unread_red_dot'),
                         width: 7,
                         height: 7,
                         decoration: BoxDecoration(
@@ -118,20 +118,25 @@ Future<void> showShuichiHubSheet(
   BuildContext context,
   AppController controller,
 ) async {
+  controller.setHubSheetOpen(true);
   unawaited(controller.refreshHubOnSheetOpen());
-  await showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    backgroundColor: const Color(0xFFF4F7FB),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (sheetCtx) => _ShuichiHubSheetBody(
-      hostContext: context,
-      controller: controller,
-    ),
-  );
+  try {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFF4F7FB),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => _ShuichiHubSheetBody(
+        hostContext: context,
+        controller: controller,
+      ),
+    );
+  } finally {
+    controller.setHubSheetOpen(false);
+  }
 }
 
 class _ShuichiHubSheetBody extends StatelessWidget {
@@ -201,26 +206,22 @@ class _ShuichiHubSheetBody extends StatelessWidget {
 
     Navigator.of(sheetCtx).pop();
     if (!hostContext.mounted) return;
-    final messenger = ScaffoldMessenger.of(hostContext)..hideCurrentSnackBar();
     if (release != null) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('当前已是最新版本 v${JwxtConstants.appVersion}'),
-        ),
+      ShuichiToast.show(
+        hostContext,
+        '当前已是最新版本 v${JwxtConstants.appVersion}',
+        tone: ShuichiToastTone.success,
       );
     } else {
-      messenger.showSnackBar(
-        SnackBar(
-          content: const Text('暂未获取到新版本'),
-          action: SnackBarAction(
-            label: '发布页',
-            onPressed: () {
-              if (hostContext.mounted) {
-                _openUrlOrCopy(hostContext, JwxtConstants.releasesUrl);
-              }
-            },
-          ),
-        ),
+      ShuichiToast.show(
+        hostContext,
+        '暂未获取到新版本',
+        actionLabel: '发布页',
+        onAction: () {
+          if (hostContext.mounted) {
+            _openUrlOrCopy(hostContext, JwxtConstants.releasesUrl);
+          }
+        },
       );
     }
   }
@@ -232,11 +233,11 @@ class _ShuichiHubSheetBody extends StatelessWidget {
       Navigator.of(sheetCtx).pop();
     }
     if (hostContext.mounted) {
-      ScaffoldMessenger.of(hostContext)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('已复制脱敏诊断日志')),
-        );
+      ShuichiToast.show(
+        hostContext,
+        '已复制脱敏诊断日志',
+        tone: ShuichiToastTone.success,
+      );
     }
   }
 
@@ -469,88 +470,16 @@ Future<void> showShuichiUpdateDialog(
   BuildContext context,
   AppReleaseInfo release, {
   VoidCallback? onDismissed,
+  AppUpdateService? updateService,
 }) async {
-  final primary = Theme.of(context).colorScheme.primary;
   await showDialog<void>(
     context: context,
     barrierDismissible: !release.forceUpdate,
-    builder: (dialogCtx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: Row(
-        children: [
-          const Expanded(
-            child: Text(
-              '发现新版本',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: primary.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              'v${release.version}',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: primary,
-              ),
-            ),
-          ),
-        ],
-      ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 260),
-        child: SingleChildScrollView(
-          child: Text(
-            release.notes.isNotEmpty
-                ? release.notes
-                : '包含体验优化与问题修复。',
-            style: const TextStyle(fontSize: 13.5, height: 1.45),
-          ),
-        ),
-      ),
-      actions: [
-        if (!release.forceUpdate)
-          TextButton(
-            onPressed: () {
-              onDismissed?.call();
-              Navigator.of(dialogCtx).pop();
-            },
-            child: const Text('稍后'),
-          ),
-        if (release.mirrorUrl.isNotEmpty && release.downloadUrl.isNotEmpty)
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogCtx).pop();
-              _openUrlOrCopy(context, release.downloadUrl);
-            },
-            child: const Text('GitHub 原链'),
-          )
-        else if (release.htmlUrl.isNotEmpty &&
-            release.htmlUrl != release.preferredDownloadUrl)
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogCtx).pop();
-              _openUrlOrCopy(context, release.htmlUrl);
-            },
-            child: const Text('发布页'),
-          ),
-        FilledButton(
-          onPressed: () {
-            Navigator.of(dialogCtx).pop();
-            _openUrlOrCopy(
-              context,
-              release.preferredDownloadUrl.isNotEmpty
-                  ? release.preferredDownloadUrl
-                  : JwxtConstants.releasesUrl,
-            );
-          },
-          child: Text(release.mirrorUrl.isNotEmpty ? '加速下载' : '下载更新'),
-        ),
-      ],
+    builder: (_) => AppUpdateDialog(
+      release: release,
+      onDismissed: onDismissed,
+      updateService: updateService,
+      onOpenExternalUrl: (url) => _openUrlOrCopy(context, url),
     ),
   );
 }
@@ -574,6 +503,7 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
   HubFeedbackCategory _category = HubFeedbackCategory.bug;
   bool _attachDiagnostics = true;
   bool _submitting = false;
+  String? _contentError;
 
   @override
   void dispose() {
@@ -584,10 +514,23 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
 
   Future<void> _submit() async {
     if (_submitting) return;
-    setState(() => _submitting = true);
+    final trimmed = _contentCtrl.text.trim();
+    if (trimmed.length < 4) {
+      setState(() => _contentError = '请至少输入 4 个字的反馈说明');
+      ShuichiToast.show(
+        context,
+        '请至少输入 4 个字的反馈说明',
+        tone: ShuichiToastTone.warning,
+      );
+      return;
+    }
+    setState(() {
+      _contentError = null;
+      _submitting = true;
+    });
     final res = await widget.controller.submitHubFeedback(
       category: _category,
-      content: _contentCtrl.text,
+      content: trimmed,
       contact: _contactCtrl.text,
       attachDiagnostics: _attachDiagnostics,
     );
@@ -597,15 +540,16 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
     if (res.ok) {
       Navigator.of(context).pop();
       if (widget.hostContext.mounted) {
-        ScaffoldMessenger.of(widget.hostContext)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(res.message)));
+        ShuichiToast.show(
+          widget.hostContext,
+          res.message,
+          tone: ShuichiToastTone.success,
+        );
       }
     } else {
       final isNetErr = res.message.contains('网络');
-      if (isNetErr && _contentCtrl.text.trim().isNotEmpty) {
-        final draft = StringBuffer()
-          ..writeln('[${_category.label}] ${_contentCtrl.text.trim()}');
+      if (isNetErr && trimmed.isNotEmpty) {
+        final draft = StringBuffer()..writeln('[${_category.label}] $trimmed');
         if (_contactCtrl.text.trim().isNotEmpty) {
           draft.writeln('联系方式：${_contactCtrl.text.trim()}');
         }
@@ -617,29 +561,24 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
         await Clipboard.setData(ClipboardData(text: draft.toString()));
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              isNetErr ? '云端直连失败，已复制内容，可前往 GitHub 粘贴反馈' : res.message,
-            ),
-            action: isNetErr
-                ? SnackBarAction(
-                    label: '去 GitHub',
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      if (widget.hostContext.mounted) {
-                        _openUrlOrCopy(
-                          widget.hostContext,
-                          JwxtConstants.feedbackUrl,
-                        );
-                      }
-                    },
-                  )
-                : null,
-          ),
-        );
+      ShuichiToast.show(
+        context,
+        isNetErr ? '云端直连失败，已复制内容，可前往 GitHub 粘贴' : res.message,
+        tone: ShuichiToastTone.error,
+        duration: const Duration(milliseconds: 3400),
+        actionLabel: isNetErr ? '去 GitHub' : null,
+        onAction: isNetErr
+            ? () {
+                if (mounted) Navigator.of(context).pop();
+                if (widget.hostContext.mounted) {
+                  _openUrlOrCopy(
+                    widget.hostContext,
+                    JwxtConstants.feedbackUrl,
+                  );
+                }
+              }
+            : null,
+      );
     }
   }
 
@@ -693,10 +632,17 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
                 controller: _contentCtrl,
                 maxLines: 4,
                 maxLength: 1000,
-                decoration: const InputDecoration(
+                onChanged: (_) {
+                  if (_contentError != null &&
+                      _contentCtrl.text.trim().length >= 4) {
+                    setState(() => _contentError = null);
+                  }
+                },
+                decoration: InputDecoration(
                   labelText: '反馈内容',
                   alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
+                  errorText: _contentError,
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 8),

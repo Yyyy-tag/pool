@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -10,12 +11,15 @@ import 'package:hbwe_jwxt/core/bitmask_utils.dart';
 import 'package:hbwe_jwxt/core/constants.dart';
 import 'package:hbwe_jwxt/core/rsa_encryptor.dart';
 import 'package:hbwe_jwxt/models/models.dart';
+import 'package:hbwe_jwxt/services/app_update_service.dart';
 import 'package:hbwe_jwxt/services/cet_parser.dart';
 import 'package:hbwe_jwxt/services/hub_cloud_service.dart';
 import 'package:hbwe_jwxt/services/jwxt_client.dart';
 import 'package:hbwe_jwxt/services/jwxt_parser.dart';
+import 'package:hbwe_jwxt/services/local_cache.dart';
 import 'package:hbwe_jwxt/services/school_calendar_service.dart';
 import 'package:hbwe_jwxt/services/zq2ke_client.dart';
+import 'package:hbwe_jwxt/state/app_controller.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_web_helpers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1400,4 +1404,276 @@ void main() {
       expect(pingHits, 2);
     });
   });
+
+  group('AppUpdateService in-app APK downloader', () {
+    test('builds ordered direct APK routes and ignores webpage-only links', () {
+      const release = AppReleaseInfo(
+        version: '2.1.21',
+        downloadUrl:
+            'https://github.com/Yyyy-tag/pool/releases/download/v2.1.21/shuichi-v2.1.21.apk',
+        mirrorUrl:
+            'https://ghfast.top/https://github.com/Yyyy-tag/pool/releases/download/v2.1.21/shuichi-v2.1.21.apk',
+        htmlUrl: 'https://github.com/Yyyy-tag/pool/releases/tag/v2.1.21',
+      );
+      final routes = AppUpdateService.buildCandidateRoutes(release);
+      expect(routes.length, 2);
+      expect(routes[0].label, '国内镜像加速');
+      expect(routes[0].url, release.mirrorUrl);
+      expect(routes[1].label, 'GitHub 原链');
+      expect(routes[1].url, release.downloadUrl);
+
+      const pageOnly = AppReleaseInfo(
+        version: '2.1.21',
+        downloadUrl: 'https://github.com/Yyyy-tag/pool/releases/tag/v2.1.21',
+        htmlUrl: 'https://github.com/Yyyy-tag/pool/releases/tag/v2.1.21',
+      );
+      expect(AppUpdateService.buildCandidateRoutes(pageOnly), isEmpty);
+      expect(AppUpdateService.apkFileNameFor('v2.1.21'), 'shuichi-v2.1.21.apk');
+    });
+
+    test(
+        'falls back when mirror returns HTML, validates APK header, reuses cache, and cleans outdated APKs',
+        () async {
+      final tmpRoot = await Directory.systemTemp.createTemp('shuichi_upd_test_');
+      addTearDown(() async {
+        if (await tmpRoot.exists()) {
+          await tmpRoot.delete(recursive: true);
+        }
+      });
+
+      final fakeApkBytes = Uint8List(4096);
+      fakeApkBytes[0] = 0x50; // P
+      fakeApkBytes[1] = 0x4B; // K
+      fakeApkBytes[2] = 0x03;
+      fakeApkBytes[3] = 0x04;
+      for (int i = 4; i < fakeApkBytes.length; i++) {
+        fakeApkBytes[i] = i % 251;
+      }
+
+      int mirrorHits = 0;
+      int directHits = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((HttpRequest req) async {
+        if (req.uri.path == '/mirror/shuichi-v2.1.21.apk') {
+          mirrorHits++;
+          req.response.statusCode = 200;
+          req.response.headers.contentType = ContentType.html;
+          req.response.write('<html><body>502 Bad Gateway</body></html>');
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/direct/shuichi-v2.1.21.apk') {
+          directHits++;
+          req.response.statusCode = 200;
+          req.response.headers.contentType =
+              ContentType('application', 'vnd.android.package-archive');
+          req.response.headers.contentLength = fakeApkBytes.length;
+          req.response.add(fakeApkBytes);
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 404;
+        await req.response.close();
+      });
+
+      final base = 'http://127.0.0.1:${server.port}';
+      final release = AppReleaseInfo(
+        version: '2.1.21',
+        mirrorUrl: '$base/mirror/shuichi-v2.1.21.apk',
+        downloadUrl: '$base/direct/shuichi-v2.1.21.apk',
+      );
+
+      final svc = AppUpdateService(
+        updatesDirProvider: () async => tmpRoot,
+        minValidApkBytes: 1024,
+        isAndroidOverride: true,
+      );
+
+      final events = <AppUpdateProgress>[];
+      final res = await svc.downloadApk(
+        release,
+        onProgress: events.add,
+      );
+
+      expect(res.isSuccess, isTrue);
+      expect(res.fromCache, isFalse);
+      expect(res.fileSize, fakeApkBytes.length);
+      expect(res.routeLabel, 'GitHub 原链');
+      expect(mirrorHits, 1);
+      expect(directHits, 1);
+      expect(events.any((e) => e.switchingRoute), isTrue);
+      expect(await File(res.filePath!).exists(), isTrue);
+
+      // Second call hits local cache with zero extra network calls
+      final cachedRes = await svc.downloadApk(
+        release,
+        onProgress: (_) {},
+      );
+      expect(cachedRes.isSuccess, isTrue);
+      expect(cachedRes.fromCache, isTrue);
+      expect(mirrorHits, 1);
+      expect(directHits, 1);
+
+      // Outdated APK cleanup keeps newer version and removes <= currentVersion + .part
+      final newerApk = File('${tmpRoot.path}${Platform.pathSeparator}shuichi-v2.1.22.apk');
+      final partFile = File('${tmpRoot.path}${Platform.pathSeparator}shuichi-v2.1.22.apk.part');
+      await newerApk.writeAsBytes(fakeApkBytes);
+      await partFile.writeAsBytes(const [1, 2, 3]);
+
+      await svc.cleanupOutdatedApks(currentVersion: '2.1.21');
+      expect(await File(res.filePath!).exists(), isFalse);
+      expect(await partFile.exists(), isFalse);
+      expect(await newerApk.exists(), isTrue);
+    });
+  });
+
+  group('EmptyRoom async race condition protection', () {
+    test(
+        'switching Cached -> Uncached -> Cached quickly keeps cached rooms even after slow uncached request resolves (both date and period)',
+        () async {
+      final cache = _InMemoryEmptyRoomCache();
+      final client = _ControlledEmptyRoomClient();
+      final controller = AppController(cache: cache, client: client);
+      addTearDown(controller.dispose);
+
+      const roomA = EmptyRoomItem(
+        roomId: 'A101',
+        roomCode: '4-A101',
+        roomName: '4号楼A栋101',
+        building: '4号楼',
+      );
+      const roomB = EmptyRoomItem(
+        roomId: 'B202',
+        roomCode: '4-B202',
+        roomName: '4号楼B栋202',
+        building: '4号楼',
+      );
+      const roomP34 = EmptyRoomItem(
+        roomId: 'C303',
+        roomCode: '4-C303',
+        roomName: '4号楼C栋303',
+        building: '4号楼',
+      );
+
+      final queryA = EmptyRoomQuery(
+        xnm: '2026',
+        xqm: '3',
+        week: 10,
+        dayOfWeek: 1,
+        periods: {1, 2},
+      );
+      final queryB = EmptyRoomQuery(
+        xnm: '2026',
+        xqm: '3',
+        week: 10,
+        dayOfWeek: 2,
+        periods: {1, 2},
+      );
+      final queryPeriod34 = EmptyRoomQuery(
+        xnm: '2026',
+        xqm: '3',
+        week: 10,
+        dayOfWeek: 1,
+        periods: {3, 4},
+      );
+
+      await cache.saveEmptyRoomsCache(queryA.cacheKey, const [roomA]);
+
+      // 1. Load cached Date A
+      await controller.queryEmptyRooms(queryA);
+      expect(controller.emptyRooms.map((r) => r.roomId), ['A101']);
+      expect(controller.loadedEmptyRoomsQueryKey, queryA.cacheKey);
+
+      // 2. Switch to uncached Date B (stays in flight)
+      final completerB = Completer<List<EmptyRoomItem>>();
+      client.pending[queryB.cacheKey] = completerB;
+      final futureB = controller.queryEmptyRooms(queryB);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.loadingRooms, isTrue);
+
+      // 3. Rapidly switch back to cached Date A before B finishes
+      await controller.queryEmptyRooms(queryA);
+      expect(controller.loadingRooms, isFalse);
+      expect(controller.emptyRooms.map((r) => r.roomId), ['A101']);
+      expect(controller.loadedEmptyRoomsQueryKey, queryA.cacheKey);
+
+      // 4. Slow Date B finally returns: must NOT overwrite currently displayed Date A,
+      //    yet should still populate cache for Date B!
+      completerB.complete(const [roomB]);
+      await futureB;
+      expect(controller.emptyRooms.map((r) => r.roomId), ['A101']);
+      expect(controller.loadedEmptyRoomsQueryKey, queryA.cacheKey);
+      expect(controller.loadingRooms, isFalse);
+      final cachedB = await cache.loadEmptyRoomsCache(queryB.cacheKey);
+      expect(cachedB?.rooms.map((r) => r.roomId), ['B202']);
+
+      // 5. Same race test for rapid period switch: {1,2} -> uncached {3,4} -> back to {1,2}
+      final completerP34 = Completer<List<EmptyRoomItem>>();
+      client.pending[queryPeriod34.cacheKey] = completerP34;
+      final futureP34 = controller.queryEmptyRooms(queryPeriod34);
+      await Future<void>.delayed(Duration.zero);
+      await controller.queryEmptyRooms(queryA);
+      completerP34.complete(const [roomP34]);
+      await futureP34;
+      expect(controller.emptyRooms.map((r) => r.roomId), ['A101']);
+      expect(controller.loadedEmptyRoomsQueryKey, queryA.cacheKey);
+    });
+  });
+}
+
+class _InMemoryEmptyRoomCache extends LocalCacheService {
+  final Map<String, CachedEmptyRooms> _store = {};
+  List<EmptyRoomItem> _catalog = const [];
+
+  @override
+  Future<void> saveEmptyRoomsCache(
+    String queryKey,
+    List<EmptyRoomItem> rooms,
+  ) async {
+    _store[queryKey] = CachedEmptyRooms(
+      rooms: List<EmptyRoomItem>.from(rooms),
+      cachedAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<CachedEmptyRooms?> loadEmptyRoomsCache(
+    String queryKey, {
+    Duration maxAge = const Duration(hours: 12),
+  }) async {
+    return _store[queryKey];
+  }
+
+  @override
+  Future<List<EmptyRoomItem>> mergeAllRoomsCatalog(
+    List<EmptyRoomItem> incoming,
+  ) async {
+    _catalog = [..._catalog, ...incoming];
+    return _catalog;
+  }
+}
+
+class _ControlledEmptyRoomClient extends JwxtClient {
+  final Map<String, Completer<List<EmptyRoomItem>>> pending = {};
+
+  @override
+  Future<RoomFilterOptions> fetchRoomFilterOptions({
+    bool allowAutoRelogin = true,
+  }) async {
+    return const RoomFilterOptions(
+      campuses: [SelectOption(value: '1', label: '主校区')],
+    );
+  }
+
+  @override
+  Future<List<EmptyRoomItem>> fetchEmptyRooms(
+    EmptyRoomQuery query, {
+    bool allowAutoRelogin = true,
+  }) {
+    final c = pending[query.cacheKey];
+    if (c != null) return c.future;
+    return Future.value(const []);
+  }
 }

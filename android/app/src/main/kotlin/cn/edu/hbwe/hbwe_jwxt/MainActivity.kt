@@ -1,5 +1,6 @@
 package cn.edu.hbwe.hbwe_jwxt
 
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -18,13 +19,16 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private val oiiaLock = Any()
@@ -57,6 +61,9 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(false)
                     }
+                }
+                "getAnonymousDeviceId" -> {
+                    result.success(computeAnonymousDeviceId())
                 }
                 else -> result.notImplemented()
             }
@@ -192,6 +199,144 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.hbwe.shuichi/updater"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canRequestPackageInstalls" -> {
+                    result.success(canInstallUnknownApps())
+                }
+                "openInstallPermissionSettings" -> {
+                    result.success(openInstallUnknownAppsSettings())
+                }
+                "installApk" -> {
+                    val filePath = call.argument<String>("filePath") ?: ""
+                    result.success(installApkFile(filePath))
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun computeAnonymousDeviceId(): String {
+        return try {
+            val raw = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+            if (raw.isNullOrBlank() || raw == "9774d56d682e549c") return ""
+            val bytes = MessageDigest.getInstance("SHA-256")
+                .digest("shuichi-pool-device-v1:$raw".toByteArray(Charsets.UTF_8))
+            bytes.take(16).joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun canInstallUnknownApps(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                packageManager.canRequestPackageInstalls()
+            } catch (_: Exception) {
+                true
+            }
+        } else {
+            true
+        }
+    }
+
+    private fun openInstallUnknownAppsSettings(): Boolean {
+        return try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+            } else {
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun hasZipMagicHeader(file: File): Boolean {
+        return try {
+            FileInputStream(file).use { fis ->
+                val header = ByteArray(4)
+                val read = fis.read(header)
+                read == 4 &&
+                    header[0] == 0x50.toByte() &&
+                    header[1] == 0x4B.toByte() &&
+                    header[2] == 0x03.toByte() &&
+                    header[3] == 0x04.toByte()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installApkFile(filePath: String): Map<String, Any> {
+        if (filePath.isBlank()) {
+            return mapOf("status" to "invalid_file", "message" to "安装包路径为空")
+        }
+        val file = File(filePath)
+        if (!file.exists() || file.length() < 100_000L || !hasZipMagicHeader(file)) {
+            return mapOf(
+                "status" to "invalid_file",
+                "message" to "安装包文件不完整或已损坏，请重新下载"
+            )
+        }
+        if (!canInstallUnknownApps()) {
+            return mapOf(
+                "status" to "permission_required",
+                "message" to "请先允许「水池」安装应用更新"
+            )
+        }
+        return try {
+            val apkUri = FileProvider.getUriForFile(
+                this,
+                "${applicationContext.packageName}.fileprovider",
+                file
+            )
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                startActivity(viewIntent)
+            } catch (_: ActivityNotFoundException) {
+                val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                    data = apkUri
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(installIntent)
+            }
+            mapOf("status" to "launched", "message" to "")
+        } catch (e: Exception) {
+            mapOf(
+                "status" to "error",
+                "message" to ("拉起系统安装器失败：${e.message ?: "未知错误"}")
+            )
         }
     }
 

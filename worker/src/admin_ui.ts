@@ -82,8 +82,11 @@ export function renderAdminHtml(repo: string): string {
     .grid-kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
     @media (max-width:640px){.grid-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
     .kpi{background:#fff;border:1px solid var(--border);border-radius:14px;padding:14px 16px}
-    .kpi .label{font-size:12px;color:var(--muted)}
+    .kpi.kpi-hero{border-color:#BFDBFE;background:linear-gradient(180deg,#F8FBFF 0%,#FFFFFF 100%)}
+    .kpi .label{font-size:12px;color:var(--muted);font-weight:600}
     .kpi .val{font-size:26px;font-weight:900;margin-top:4px;color:var(--text)}
+    .kpi.kpi-hero .val{color:var(--primary)}
+    .kpi .sub{font-size:11.5px;color:#94A3B8;margin-top:2px}
     .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
     label{display:block;font-size:12.5px;font-weight:700;color:#334155;margin:10px 0 4px}
     input,textarea,select{width:100%;padding:9px 11px;border:1px solid #CBD5E1;border-radius:10px;font-size:13.5px;font-family:inherit;background:#fff;color:var(--text)}
@@ -210,9 +213,15 @@ export function renderAdminHtml(repo: string): string {
         </div>
 
         <div class="grid-2">
-          <div class="card"><h2>版本分布</h2><div id="versionBars"></div></div>
-          <div class="card"><h2>平台分布</h2><div id="platformBars"></div></div>
+          <div class="card"><h2 id="versionTitle">版本分布</h2><div id="versionBars"></div></div>
+          <div class="card"><h2 id="platformTitle">平台分布</h2><div id="platformBars"></div></div>
         </div>
+
+        <details class="card" style="padding:14px 18px">
+          <summary style="cursor:pointer;font-weight:700;color:#475569">独立设备记录明细（支持清理旧版重装 / 测试产生的多余记录）</summary>
+          <p class="muted" style="margin:8px 0 10px">v2.1.22 起 Android 端已改用不可逆哈希设备标识，同机卸载重装或覆盖升级均自动合并为同一设备；此前切换签名/重装留下的旧记录可在此一键清理。</p>
+          <div id="devicesList"></div>
+        </details>
       </section>
 
       <!-- TAB 2: Releases -->
@@ -373,6 +382,7 @@ export function renderAdminHtml(repo: string): string {
     let token = localStorage.getItem(TOKEN_KEY) || '';
     let cachedReleases = [];
     let cachedAnns = [];
+    let cachedTotalUsers = null;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -481,7 +491,11 @@ export function renderAdminHtml(repo: string): string {
         const ver = b.latestRelease ? ('v' + b.latestRelease.version + (b.latestRelease.source === 'd1' ? ' (看板覆盖)' : ' (GitHub)')) : '未发布';
         const ann = b.announcement ? ('展示中：' + b.announcement.title) : '当前无公告';
         const mir = b.remoteConfig?.download_mirror_prefix ? b.remoteConfig.download_mirror_prefix.replace(/^https?:\\/\\//, '').replace(/\\/$/, '') : '直连 GitHub';
+        const totalChip = cachedTotalUsers !== null
+          ? '<span class="stat-chip" style="color:var(--primary);border-color:#BFDBFE;background:#F8FBFF">用户总量：' + esc(cachedTotalUsers) + ' 人</span>'
+          : '';
         document.getElementById('liveStatusStrip').innerHTML =
+          totalChip +
           '<span class="stat-chip"><span class="stat-dot"></span>线上版本：' + esc(ver) + '</span>' +
           '<span class="stat-chip">加速镜像：' + esc(mir) + '</span>' +
           '<span class="stat-chip">公告：' + esc(ann) + '</span>';
@@ -581,22 +595,25 @@ export function renderAdminHtml(repo: string): string {
     async function loadStats() {
       const d = await api('/api/v1/admin/stats?days=182');
       const s = d.summary || {};
+      const totalUsers = Number(s.totalInstalls ?? 0);
+      cachedTotalUsers = totalUsers;
       const openCnt = Number(s.openFeedbacks ?? 0);
       const fbBadge = document.getElementById('fbBadge');
       fbBadge.textContent = String(openCnt);
       fbBadge.classList.toggle('hidden', openCnt <= 0);
 
       const kpis = [
-        ['累计装机', s.totalInstalls ?? 0],
-        ['今日活跃 (DAU)', s.todayDau ?? 0],
-        ['昨日活跃', s.yesterdayDau ?? 0],
-        ['近 7 日活跃 (WAU)', s.wau ?? 0],
-        ['近 30 日活跃 (MAU)', s.mau ?? 0],
-        ['待处理反馈', openCnt],
+        ['用户总量', totalUsers, '独立去重设备', true],
+        ['今日活跃 (DAU)', s.todayDau ?? 0, '北京时间今日', false],
+        ['昨日活跃', s.yesterdayDau ?? 0, '北京时间昨日', false],
+        ['近 7 日活跃 (WAU)', s.wau ?? 0, '近 7 天去重', false],
+        ['近 30 日活跃 (MAU)', s.mau ?? 0, '近 30 天去重', false],
+        ['待处理反馈', openCnt, '未关闭反馈数', false],
       ];
-      document.getElementById('kpiGrid').innerHTML = kpis.map(([l, v]) =>
-        '<div class="kpi"><div class="label">' + esc(l) + '</div><div class="val">' + esc(v) + '</div></div>'
+      document.getElementById('kpiGrid').innerHTML = kpis.map(([l, v, sub, hero]) =>
+        '<div class="kpi' + (hero ? ' kpi-hero' : '') + '"><div class="label">' + esc(l) + '</div><div class="val">' + esc(v) + '</div><div class="sub">' + esc(sub) + '</div></div>'
       ).join('');
+      loadLiveStrip();
 
       const allTrend = d.dailyTrend || [];
       renderHeatmap(d.day || new Date().toISOString().slice(0, 10), allTrend);
@@ -610,8 +627,33 @@ export function renderAdminHtml(repo: string): string {
           }).join('')
         : '<div class="muted" style="padding:20px 0">暂无活跃记录（同学打开新版 App 后每日自动上报一次）</div>';
 
+      document.getElementById('versionTitle').textContent = '版本分布（共 ' + totalUsers + ' 台设备）';
+      document.getElementById('platformTitle').textContent = '平台分布（共 ' + totalUsers + ' 台设备）';
       renderBars('versionBars', d.versions || [], 'version');
       renderBars('platformBars', d.platforms || [], 'platform');
+      renderDevices(d.recentDevices || []);
+    }
+
+    function renderDevices(rows) {
+      const el = document.getElementById('devicesList');
+      if (!rows.length) { el.innerHTML = '<div class="muted">暂无设备记录</div>'; return; }
+      el.innerHTML = rows.map(r => {
+        const shortId = (r.install_id || '').slice(0, 8) + '…' + (r.install_id || '').slice(-4);
+        const lastSeen = (r.last_seen_at || '').slice(0, 19).replace('T', ' ');
+        return '<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
+          '<div><code>' + esc(shortId) + '</code> <span class="pill pill-info">v' + esc(r.last_version) + '</span> <span class="pill pill-gray">' + esc(r.platform) + '</span>' +
+          '<div class="muted" style="margin-top:3px">首次 v' + esc(r.first_version) + ' · 最近活跃 ' + esc(lastSeen) + ' UTC · 上报 ' + esc(r.total_pings) + ' 次</div></div>' +
+          '<button class="btn-ghost btn-sm" onclick="deleteDevice(\\'' + esc(r.install_id) + '\\')">清理</button>' +
+        '</div>';
+      }).join('');
+    }
+
+    async function deleteDevice(installId) {
+      try {
+        await api('/api/v1/admin/devices/' + encodeURIComponent(installId), { method: 'DELETE' });
+        toast('已清理该设备记录');
+        await loadStats();
+      } catch (e) { toast(e.message); }
     }
 
     function renderBars(elId, rows, key) {

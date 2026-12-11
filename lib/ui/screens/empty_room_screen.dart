@@ -188,14 +188,21 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
 
   void _scheduleAutoQuery({bool forceRefresh = false}) {
     _debounce?.cancel();
+    // Immediately invalidate any in-flight request from the previous date/period
+    // so a slow network response can never overwrite the newly selected slot.
+    widget.controller.cancelPendingEmptyRoomsQuery();
     if (_selectedPeriods.isEmpty) return;
-    _debounce = Timer(const Duration(milliseconds: 130), () {
+    _debounce = Timer(const Duration(milliseconds: 110), () {
       if (mounted) _runQuery(forceRefresh: forceRefresh);
     });
   }
 
   Future<void> _runQuery({bool forceRefresh = false}) async {
-    if (_selectedPeriods.isEmpty) return;
+    _debounce?.cancel();
+    if (_selectedPeriods.isEmpty) {
+      widget.controller.cancelPendingEmptyRoomsQuery();
+      return;
+    }
     final term = widget.controller.selectedTerm;
     await widget.controller.queryEmptyRooms(
       EmptyRoomQuery(
@@ -210,6 +217,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   }
 
   void _applyNowPreset() {
+    _debounce?.cancel();
     final now = DateTime.now();
     final curWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
     setState(() {
@@ -238,7 +246,10 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
       _selectedDayOfWeek = day;
       _browsedWeek = week;
     });
-    _scheduleAutoQuery();
+    // Date tap is a single discrete selection: run immediately without debounce
+    // so switching back to a cached date renders instantly and cancels any slow
+    // uncached request right away.
+    _runQuery(forceRefresh: false);
   }
 
   void _onTogglePeriodBlock(List<int> block) {
@@ -435,11 +446,28 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final hasPeriodSelected = _selectedPeriods.isNotEmpty;
-    final currentFreeRooms = hasPeriodSelected
+    final term = widget.controller.selectedTerm;
+    final expectedQueryKey = hasPeriodSelected
+        ? EmptyRoomQuery(
+            xnm: term.xnm,
+            xqm: term.xqm,
+            week: _selectedWeek,
+            dayOfWeek: _selectedDayOfWeek,
+            periods: _selectedPeriods,
+          ).cacheKey
+        : null;
+    final matchesLoadedSlot = hasPeriodSelected &&
+        widget.controller.loadedEmptyRoomsQueryKey == expectedQueryKey;
+    final currentFreeRooms = matchesLoadedSlot
         ? widget.controller.emptyRooms
         : const <EmptyRoomItem>[];
-    final loading = hasPeriodSelected && widget.controller.loadingRooms;
-    final error = hasPeriodSelected ? widget.controller.roomsError : null;
+    final error = hasPeriodSelected &&
+            widget.controller.activeEmptyRoomsQueryKey == expectedQueryKey
+        ? widget.controller.roomsError
+        : null;
+    final loading = hasPeriodSelected &&
+        error == null &&
+        (widget.controller.loadingRooms || !matchesLoadedSlot);
     final queryText = _keywordCtrl.text.trim();
     final showingSearchResults = _searchVisible && queryText.isNotEmpty;
 

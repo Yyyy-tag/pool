@@ -7,6 +7,7 @@ import '../core/constants.dart';
 import '../models/models.dart';
 import '../services/cet_parser.dart';
 import '../services/demo_data.dart';
+import '../services/app_update_service.dart';
 import '../services/hub_cloud_service.dart';
 import '../services/jwxt_client.dart';
 import '../services/local_cache.dart';
@@ -173,6 +174,12 @@ class AppController extends ChangeNotifier {
   bool _loadingRooms = false;
   bool get loadingRooms => _loadingRooms;
 
+  int _emptyRoomsRequestSeq = 0;
+  String? _activeEmptyRoomsQueryKey;
+  String? get activeEmptyRoomsQueryKey => _activeEmptyRoomsQueryKey;
+  String? _loadedEmptyRoomsQueryKey;
+  String? get loadedEmptyRoomsQueryKey => _loadedEmptyRoomsQueryKey;
+
   bool _roomsFromCache = false;
   bool get roomsFromCache => _roomsFromCache;
 
@@ -227,6 +234,9 @@ class AppController extends ChangeNotifier {
 
   bool _hubBackgroundStarted = false;
   DateTime? _lastHubRefreshAt;
+  bool _hubSheetOpen = false;
+  String? _seenUpdateVersion;
+  String? _seenAnnouncementId;
 
   AppReleaseInfo? get availableUpdate {
     final rel = _hubBootstrap?.latestRelease;
@@ -240,6 +250,49 @@ class AppController extends ChangeNotifier {
   }
 
   HubAnnouncement? get activeAnnouncement => _hubBootstrap?.announcement;
+
+  bool get hasUnreadUpdate {
+    final upd = availableUpdate;
+    return upd != null && upd.version.isNotEmpty && upd.version != _seenUpdateVersion;
+  }
+
+  bool get hasUnreadAnnouncement {
+    final ann = activeAnnouncement;
+    return ann != null && ann.id.isNotEmpty && ann.id != _seenAnnouncementId;
+  }
+
+  /// Controls the red dot on the top-right 「池」 button: lights up when either
+  /// a newer app version or a new campus announcement arrives, and clears once
+  /// the user opens 水池中心.
+  bool get hasHubRedDot => hasUnreadUpdate || hasUnreadAnnouncement;
+
+  void setHubSheetOpen(bool open) {
+    _hubSheetOpen = open;
+    if (open) {
+      unawaited(markHubViewed());
+    }
+  }
+
+  Future<void> markHubViewed() async {
+    final updVer = availableUpdate?.version;
+    final annId = activeAnnouncement?.id;
+    bool changed = false;
+    if (updVer != null && updVer.isNotEmpty && _seenUpdateVersion != updVer) {
+      _seenUpdateVersion = updVer;
+      changed = true;
+    }
+    if (annId != null && annId.isNotEmpty && _seenAnnouncementId != annId) {
+      _seenAnnouncementId = annId;
+      changed = true;
+    }
+    if (changed) {
+      _safeNotify();
+      await hubService.markHubItemsSeen(
+        updateVersion: updVer,
+        announcementId: annId,
+      );
+    }
+  }
 
   Future<void> bootstrap() async {
     _initializing = true;
@@ -263,6 +316,7 @@ class AppController extends ChangeNotifier {
       cache.loadProfile(),
       cache.loadTimetable(_selectedTerm.xnm, _selectedTerm.xqm),
       cache.loadLastSync('timetable'),
+      hubService.loadHubSeenMarkers(),
     ]);
     if (_disposed) return;
 
@@ -278,6 +332,9 @@ class AppController extends ChangeNotifier {
     final cachedProfile = initResults[9] as StudentProfile?;
     _timetable = initResults[10] as TimetableData?;
     _lastSyncedAt = initResults[11] as DateTime?;
+    final hubSeen = initResults[12] as ({String? updateVersion, String? announcementId});
+    _seenUpdateVersion = hubSeen.updateVersion;
+    _seenAnnouncementId = hubSeen.announcementId;
 
     await client.init(baseUrl: _baseUrl, allowBadCert: _allowBadCert);
     if (_disposed) return;
@@ -400,6 +457,7 @@ class AppController extends ChangeNotifier {
     _hubBackgroundStarted = true;
     await Future<void>.delayed(Duration(milliseconds: force ? 300 : 1200));
     if (_disposed || _isDemoMode) return;
+    unawaited(AppUpdateService().cleanupOutdatedApks());
     unawaited(hubService.sendDailyPingIfNeeded());
     await checkForUpdates(silent: true);
   }
@@ -429,6 +487,9 @@ class AppController extends ChangeNotifier {
       if (_disposed) return data;
       if (data != null) {
         _hubBootstrap = data;
+        if (_hubSheetOpen) {
+          unawaited(markHubViewed());
+        }
       }
       return data;
     } finally {
@@ -671,16 +732,17 @@ class AppController extends ChangeNotifier {
     _secondClass = DemoDataFactory.secondClass();
     _cetData = DemoDataFactory.cetData();
     final nowBlock = _scheduleConfig.currentPeriodBlock(DateTime.now()).toSet();
-    final demoRooms = DemoDataFactory.emptyRooms(
-      EmptyRoomQuery(
-        xnm: _selectedTerm.xnm,
-        xqm: _selectedTerm.xqm,
-        week: currentTeachingWeek,
-        dayOfWeek: DateTime.now().weekday,
-        periods: nowBlock,
-      ),
+    final demoQuery = EmptyRoomQuery(
+      xnm: _selectedTerm.xnm,
+      xqm: _selectedTerm.xqm,
+      week: currentTeachingWeek,
+      dayOfWeek: DateTime.now().weekday,
+      periods: nowBlock,
     );
+    final demoRooms = DemoDataFactory.emptyRooms(demoQuery);
     _emptyRooms = demoRooms;
+    _activeEmptyRoomsQueryKey = demoQuery.cacheKey;
+    _loadedEmptyRoomsQueryKey = demoQuery.cacheKey;
     // Include extra currently-occupied demo rooms in the full catalog so search finds ALL rooms
     _allRoomsCatalog = [
       ...demoRooms,
@@ -883,56 +945,89 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Invalidates any in-flight empty-room query immediately (e.g. when the user
+  /// switches date/period or clears all selected periods) so stale responses
+  /// can never overwrite the currently selected view.
+  void cancelPendingEmptyRoomsQuery() {
+    _emptyRoomsRequestSeq++;
+    _activeEmptyRoomsQueryKey = null;
+    if (_loadingRooms || _roomsError != null) {
+      _loadingRooms = false;
+      _roomsError = null;
+      _safeNotify();
+    }
+  }
+
   Future<void> queryEmptyRooms(
     EmptyRoomQuery query, {
     bool forceRefresh = false,
   }) async {
+    final int seq = ++_emptyRoomsRequestSeq;
+    _activeEmptyRoomsQueryKey = query.cacheKey;
     _roomsError = null;
 
     if (_isDemoMode) {
       _loadingRooms = true;
-      notifyListeners();
+      _safeNotify();
       await Future<void>.delayed(const Duration(milliseconds: 90));
+      if (seq != _emptyRoomsRequestSeq) return;
       _emptyRooms = DemoDataFactory.emptyRooms(query);
+      _loadedEmptyRoomsQueryKey = query.cacheKey;
       _roomsFromCache = false;
       _roomsCachedAt = DateTime.now();
       _loadingRooms = false;
       if (forceRefresh) _markSynced();
-      notifyListeners();
+      _safeNotify();
       return;
     }
 
     // Check fast local cache first when not forcing a refresh
     if (!forceRefresh && query.keyword.trim().isEmpty) {
       final cached = await cache.loadEmptyRoomsCache(query.cacheKey);
+      if (seq != _emptyRoomsRequestSeq) return;
       if (cached != null) {
         _emptyRooms = cached.rooms;
+        _loadedEmptyRoomsQueryKey = query.cacheKey;
         _roomsFromCache = true;
         _roomsCachedAt = cached.cachedAt;
+        _roomsError = null;
         _loadingRooms = false;
-        notifyListeners();
+        _safeNotify();
         return;
       }
     }
 
+    if (seq != _emptyRoomsRequestSeq) return;
     _loadingRooms = true;
-    notifyListeners();
+    _safeNotify();
 
     try {
       if (_roomFilters.isEmpty) {
         await _syncRoomFiltersInternal();
+        if (seq != _emptyRoomsRequestSeq) return;
       }
       final fetched = await client.fetchEmptyRooms(query);
-      _emptyRooms = fetched;
-      _roomsFromCache = false;
-      _roomsCachedAt = DateTime.now();
+      // Always persist fetched result to local cache for future instant switches,
+      // even if the user has already switched to another date/period.
       if (query.keyword.trim().isEmpty) {
         await cache.saveEmptyRoomsCache(query.cacheKey, fetched);
       }
-      _allRoomsCatalog = await cache.mergeAllRoomsCatalog(fetched);
+      final mergedCatalog = await cache.mergeAllRoomsCatalog(fetched);
+      if (!_disposed) {
+        _allRoomsCatalog = mergedCatalog;
+      }
+      if (seq != _emptyRoomsRequestSeq) return;
+
+      _emptyRooms = fetched;
+      _loadedEmptyRoomsQueryKey = query.cacheKey;
+      _roomsFromCache = false;
+      _roomsCachedAt = DateTime.now();
+      _roomsError = null;
       _markSynced();
     } on CaptchaRequiredException catch (e) {
+      if (seq != _emptyRoomsRequestSeq) return;
       final creds = await vault.loadCredentials();
+      if (seq != _emptyRoomsRequestSeq) return;
       if (creds != null) {
         _pendingCaptcha = PendingCaptchaChallenge(
           message: '查询空教室触发续登验证码',
@@ -945,10 +1040,13 @@ class AppController extends ChangeNotifier {
       }
       _roomsError = '需要输入一次验证码完成续登';
     } catch (e) {
+      if (seq != _emptyRoomsRequestSeq) return;
       _roomsError = e is JwxtException ? e.message : '查询空教室失败：$e';
     } finally {
-      _loadingRooms = false;
-      notifyListeners();
+      if (seq == _emptyRoomsRequestSeq) {
+        _loadingRooms = false;
+        _safeNotify();
+      }
     }
   }
 
@@ -1353,6 +1451,9 @@ class AppController extends ChangeNotifier {
     _exams = const [];
     _cetData = const CetData();
     _emptyRooms = const [];
+    _emptyRoomsRequestSeq++;
+    _activeEmptyRoomsQueryKey = null;
+    _loadedEmptyRoomsQueryKey = null;
     _syncPhase = SyncPhase.idle;
     _syncMessage = null;
     _pendingCaptcha = null;

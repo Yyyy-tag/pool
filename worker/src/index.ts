@@ -202,8 +202,12 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
          total_pings = installs.total_pings + 1`,
     ).bind(installId, platform, appVersion, buildNumber, osVersion, nowIso),
     env.DB.prepare(
-      `INSERT OR IGNORE INTO daily_active (day, install_id, app_version, build_number, platform, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+      `INSERT INTO daily_active (day, install_id, app_version, build_number, platform, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT(day, install_id) DO UPDATE SET
+         app_version = excluded.app_version,
+         build_number = excluded.build_number,
+         platform = excluded.platform`,
     ).bind(day, installId, appVersion, buildNumber, platform, nowIso),
   ]);
 
@@ -340,6 +344,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     versions,
     platforms,
     dailyTrend,
+    recentDevices,
   ] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS c FROM installs').first<{ c: number }>(),
     env.DB.prepare('SELECT COUNT(*) AS c FROM daily_active WHERE day = ?1')
@@ -361,7 +366,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       `SELECT last_version AS version, COUNT(*) AS count
          FROM installs
         GROUP BY last_version
-        ORDER BY count DESC
+        ORDER BY count DESC, last_version DESC
         LIMIT 20`,
     ).all<{ version: string; count: number }>(),
     env.DB.prepare(
@@ -379,6 +384,22 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     )
       .bind(trendStart)
       .all<{ day: string; dau: number }>(),
+    env.DB.prepare(
+      `SELECT install_id, platform, first_version, last_version, last_build,
+              first_seen_at, last_seen_at, total_pings
+         FROM installs
+        ORDER BY last_seen_at DESC
+        LIMIT 50`,
+    ).all<{
+      install_id: string;
+      platform: string;
+      first_version: string;
+      last_version: string;
+      last_build: number;
+      first_seen_at: string;
+      last_seen_at: string;
+      total_pings: number;
+    }>(),
   ]);
 
   return jsonResponse({
@@ -395,7 +416,20 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     versions: versions.results ?? [],
     platforms: platforms.results ?? [],
     dailyTrend: dailyTrend.results ?? [],
+    recentDevices: recentDevices.results ?? [],
   });
+}
+
+async function handleAdminDeleteDevice(installId: string, env: Env): Promise<Response> {
+  const cleanId = clampString(installId, 64);
+  if (!isValidInstallId(cleanId)) {
+    return errorResponse(400, 'INVALID_INSTALL_ID', '无效的设备标识');
+  }
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM daily_active WHERE install_id = ?1').bind(cleanId),
+    env.DB.prepare('DELETE FROM installs WHERE install_id = ?1').bind(cleanId),
+  ]);
+  return jsonResponse({ ok: true, installId: cleanId });
 }
 
 async function handleAdminListFeedbacks(request: Request, env: Env): Promise<Response> {
@@ -757,6 +791,10 @@ export default {
         }
         if (request.method === 'GET' && path === '/api/v1/admin/stats') {
           return await handleAdminStats(request, env);
+        }
+        const delDevMatch = path.match(/^\/api\/v1\/admin\/devices\/([A-Za-z0-9_-]{12,64})$/);
+        if (request.method === 'DELETE' && delDevMatch) {
+          return await handleAdminDeleteDevice(delDevMatch[1], env);
         }
         if (request.method === 'GET' && path === '/api/v1/admin/github-latest') {
           const mirrorPrefix = await getEffectiveMirrorPrefix(env);

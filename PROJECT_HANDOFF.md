@@ -2,11 +2,11 @@
 
 > 面向 **河北水利电力学院 (HBWE)** 的一体化极简校园 App（Flutter Android + iOS）。
 >
-> - **当前版本**：`v2.1.20+27`（2026-12-10）
+> - **当前版本**：`v2.1.22+29`（2026-12-11）
 > - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`（**协作约定**：每次修改先本地验证与构建，经用户明确确认后再推送 GitHub 与发版）
-> - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、近半年日活热力图、可视化全局设置与一键镜像检测）
+> - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、用户总量展示与设备明细清理、近半年日活热力图、可视化全局设置与一键镜像检测）
 > - **工程目录**：`D:\Gemini workplace\hbwe_jwxt`
-> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.20.apk`（`arm64-v8a` + R8 代码/资源压缩 + 符号剥离；`/releases/` 已加入 `.gitignore`，发版走 GitHub Actions Releases）
+> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.22.apk`（`arm64-v8a` + R8 代码/资源压缩 + 符号剥离 + 固定 Release Keystore 签名支持应用内覆盖更新；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
 > - **设计原图**：`D:\Gemini workplace\hbwe_jwxt\design_assets\`
 > - **彩蛋源素材**：`D:\Gemini workplace\oiia_cat_loop\oiia_cat_loop_transparent.webm`（当前启用原版正常实现：`assets/easter_egg/oiia_loop.ogg` + `MediaPlayer` + 84 帧 `Ticker`；无限旋转版音频归档于 `D:\Gemini workplace\oiia_cat_loop\oiia_spin_loop.wav`）
 
@@ -20,7 +20,7 @@
   - 学业·成绩（`#1565C0`）、学业·考试（`#00796B`）、中青二课（`#5E35B1`）顶部 Hero Banner 统一为 **`172px` 三段式无渐变纯色块** + 白色文字与半透明白胶囊（`AppTheme.heroBannerHeight`）。
 - **全板块统一 `44px` 顶栏与「池」按钮**：
   - 5 个主板块（课表 / 空教室 / 学业 / 二课 / 我的）顶栏严格 `44px`，右上角固定像素位置放置汉字按钮「池」（`lib/ui/widgets/shuichi_hub_button.dart`），切换板块 0.0px 零抖动。
-  - 点击「池」呼出水池中心 Sheet（GitHub 开源仓库 `Yyyy-tag/pool`、问题反馈与建议、应用内检查更新、可选校园公告、脱敏诊断日志一键复制）；客户端内置 `HubCloudService` 支持 **Cloudflare Worker + D1 SQLite**（`worker/`）与 **GitHub Releases API 无缝回退** 双模式。
+  - 点击「池」呼出水池中心 Sheet（GitHub 开源仓库 `Yyyy-tag/pool`、问题反馈与建议、应用内直下更新、可选校园公告、脱敏诊断日志一键复制）；客户端内置 `HubCloudService`（Cloudflare Worker + D1 SQLite 与 GitHub Releases 双模式）与 `AppUpdateService` + `AppUpdateDialog` + Android 原生 `cn.edu.hbwe.shuichi/updater`（应用内流式下载进度/网速显示、镜像失效自动回退 GitHub 原链、APK 魔数与体积校验、本地缓存复用、未知来源权限引导与返回自动拉起系统安装器）。
 - **一体化下拉刷新与同步提示**：
   - 全局使用 `ShuichiRefreshWrapper` 与 `SyncStatusBar` 协同（`ShuichiRefreshCoordinator` 去重）。
   - 下拉及上拉取消时页面锁定不动；拉满震动提示「松手刷新」→「正在同步...」→「已同步」→ 平滑向上收回。

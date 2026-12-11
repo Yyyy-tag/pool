@@ -1,13 +1,20 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hbwe_jwxt/core/app_theme.dart';
 import 'package:hbwe_jwxt/core/constants.dart';
+import 'package:hbwe_jwxt/models/hub_models.dart';
+import 'package:hbwe_jwxt/services/app_update_service.dart';
+import 'package:hbwe_jwxt/services/hub_cloud_service.dart';
 import 'package:hbwe_jwxt/state/app_controller.dart';
 import 'package:hbwe_jwxt/ui/screens/login_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/main_shell.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_hub_button.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_refresh_wrapper.dart';
+import 'package:hbwe_jwxt/ui/widgets/shuichi_toast.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -416,4 +423,276 @@ void main() {
     await tester.pumpAndSettle();
     expect(scrollCtrl.offset, greaterThan(80.0));
   });
+
+  testWidgets(
+      'AppUpdateDialog: downloads in-app with progress, guides unknown-sources permission, and auto-installs on resume',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    bool permissionGranted = false;
+    final nativeCalls = <String>[];
+    const updaterChannel = MethodChannel('cn.edu.hbwe.shuichi/updater');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(updaterChannel, (call) async {
+      nativeCalls.add(call.method);
+      switch (call.method) {
+        case 'canRequestPackageInstalls':
+          return permissionGranted;
+        case 'openInstallPermissionSettings':
+          permissionGranted = true;
+          return true;
+        case 'installApk':
+          if (!permissionGranted) {
+            return {
+              'status': 'permission_required',
+              'message': '请先允许「水池」安装应用更新',
+            };
+          }
+          return {'status': 'launched', 'message': ''};
+        default:
+          return null;
+      }
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(updaterChannel, null);
+    });
+
+    final downloadGate = Completer<AppUpdateDownloadResult>();
+    final fakeService = _MockDownloadUpdateService(
+      downloadCompleter: downloadGate,
+      updaterChannel: updaterChannel,
+    );
+
+    const release = AppReleaseInfo(
+      version: '2.1.22',
+      notes: '- 支持应用内直下更新\n- 自动唤起系统安装器',
+      downloadUrl:
+          'https://github.com/Yyyy-tag/pool/releases/download/v2.1.22/shuichi-v2.1.22.apk',
+      mirrorUrl:
+          'https://ghfast.top/https://github.com/Yyyy-tag/pool/releases/download/v2.1.22/shuichi-v2.1.22.apk',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showShuichiUpdateDialog(
+                  ctx,
+                  release,
+                  updateService: fakeService,
+                ),
+                child: const Text('打开更新'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('打开更新'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('发现新版本'), findsOneWidget);
+    expect(find.text('v2.1.22'), findsOneWidget);
+    expect(find.text('立即更新'), findsOneWidget);
+
+    // Start in-app download
+    await tester.tap(find.text('立即更新'));
+    await tester.pump();
+    fakeService.emitProgress(
+      const AppUpdateProgress(
+        receivedBytes: 10 * 1024 * 1024,
+        totalBytes: 20 * 1024 * 1024,
+        bytesPerSecond: 3.5 * 1024 * 1024,
+        routeLabel: '国内镜像加速',
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('正在下载 · 国内镜像加速'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
+    expect(find.text('取消下载'), findsOneWidget);
+
+    // Complete download -> installApk reports permission_required
+    downloadGate.complete(
+      AppUpdateDownloadResult.success(
+        filePath: '/tmp/shuichi-v2.1.22.apk',
+        fileSize: 20 * 1024 * 1024,
+        routeLabel: '国内镜像加速',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('前往授权'), findsOneWidget);
+    expect(nativeCalls.contains('installApk'), isTrue);
+
+    // Tap 前往授权 -> returns to app -> auto-resumes installApk
+    await tester.tap(find.text('前往授权'));
+    await tester.pumpAndSettle();
+    expect(nativeCalls.contains('openInstallPermissionSettings'), isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(nativeCalls.where((m) => m == 'installApk').length, 2);
+    expect(find.textContaining('下载完成'), findsOneWidget);
+    expect(find.text('立即安装'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Hub red dot shows for unseen announcement/update, never auto-pops dialog, clears on open, and feedback toast stays visible above sheet without #id',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(ShuichiToast.dismiss);
+
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path.endsWith('/api/v1/bootstrap')) {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'ok': true,
+                  'latestRelease': {
+                    'version': '2.9.0',
+                    'buildNumber': 99,
+                    'notes': '新版本体验优化',
+                    'downloadUrl':
+                        'https://github.com/Yyyy-tag/pool/releases/download/v2.9.0/shuichi-v2.9.0.apk',
+                  },
+                  'announcement': {
+                    'id': 'ann_999',
+                    'title': '新学期通知',
+                    'body': '欢迎体验新版水池',
+                    'level': 'info',
+                  },
+                  'remoteConfig': {},
+                },
+              ),
+            );
+            return;
+          }
+          if (options.path.endsWith('/api/v1/feedback')) {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 201,
+                data: {'ok': true, 'id': 42},
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {'ok': true},
+            ),
+          );
+        },
+      ),
+    );
+
+    final hubSvc = HubCloudService(
+      dio: dio,
+      cloudApiBaseUrl: 'https://pool-test.example.com',
+    );
+    final controller = AppController(hubService: hubSvc);
+    addTearDown(controller.dispose);
+
+    await tester.runAsync(() => controller.checkForUpdates(silent: true));
+    expect(controller.hasHubRedDot, isTrue);
+    expect(controller.hasUnreadUpdate, isTrue);
+    expect(controller.hasUnreadAnnouncement, isTrue);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          appBar: AppBar(
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: ShuichiHubButton(controller: controller),
+              ),
+            ],
+          ),
+          body: const SizedBox.shrink(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Red dot is visible on top-right 「池」 button and no auto update dialog popped up
+    expect(find.byKey(const ValueKey('hub_unread_red_dot')), findsOneWidget);
+    expect(find.text('发现新版本'), findsNothing);
+
+    // Tapping 「池」 opens 水池中心 and immediately clears the red dot
+    await tester.tap(find.text('池'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(controller.hasHubRedDot, isFalse);
+    expect(find.byKey(const ValueKey('hub_unread_red_dot')), findsNothing);
+    expect(find.text('新学期通知'), findsOneWidget);
+
+    // Open feedback sheet -> submit < 4 chars -> floating toast & inline error visible above sheet
+    await tester.tap(find.text('问题反馈与建议'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.text('提交'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('请至少输入 4 个字的反馈说明'), findsNWidgets(2));
+
+    // Enter valid feedback -> submit -> shows clean thank-you toast WITHOUT #42 sequence id
+    await tester.enterText(find.byType(TextField).first, '界面很好看，希望越来越棒');
+    await tester.tap(find.text('提交'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('感谢你的反馈！'), findsOneWidget);
+    expect(find.textContaining('#42'), findsNothing);
+
+    ShuichiToast.dismiss();
+    await tester.pump();
+  });
+}
+
+class _MockDownloadUpdateService extends AppUpdateService {
+  final Completer<AppUpdateDownloadResult> downloadCompleter;
+  void Function(AppUpdateProgress)? _progressCb;
+
+  _MockDownloadUpdateService({
+    required this.downloadCompleter,
+    required MethodChannel updaterChannel,
+  }) : super(
+          isAndroidOverride: true,
+          updaterChannel: updaterChannel,
+        );
+
+  void emitProgress(AppUpdateProgress p) => _progressCb?.call(p);
+
+  @override
+  Future<CachedApkInfo?> findCachedApk(AppReleaseInfo release) async => null;
+
+  @override
+  Future<AppUpdateDownloadResult> downloadApk(
+    AppReleaseInfo release, {
+    required void Function(AppUpdateProgress progress) onProgress,
+    CancelToken? cancelToken,
+    bool forceRedownload = false,
+  }) {
+    _progressCb = onProgress;
+    return downloadCompleter.future;
+  }
 }

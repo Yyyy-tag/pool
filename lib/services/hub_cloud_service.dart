@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants.dart';
@@ -15,12 +16,17 @@ class HubCloudService {
   static const _keyAnonInstallId = 'hub_anon_install_id_v1';
   static const _keyLastPingDay = 'hub_last_ping_day_v1';
   static const _keyDismissedUpdateVersion = 'hub_dismissed_update_ver_v1';
+  static const _keySeenUpdateVersion = 'hub_seen_update_ver_v1';
+  static const _keySeenAnnouncementId = 'hub_seen_announcement_id_v1';
+  static const MethodChannel _launcherChannel =
+      MethodChannel('cn.edu.hbwe.shuichi/launcher');
 
   final Dio _dio;
   final String _cloudApiBaseUrl;
   final String _githubLatestReleaseApiUrl;
   final String _defaultMirrorPrefix;
   final DateTime Function() _clock;
+  Future<bool>? _inFlightPing;
 
   bool _lastWorkerReachable = false;
   bool get lastWorkerReachable => _lastWorkerReachable;
@@ -131,10 +137,54 @@ class HubCloudService {
     } catch (_) {}
   }
 
-  /// Generates or reads an anonymous, randomly generated 32-char hex ID stored
-  /// locally in SharedPreferences. Never linked to student ID or hardware IDs.
+  Future<({String? updateVersion, String? announcementId})>
+      loadHubSeenMarkers() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (
+        updateVersion: prefs.getString(_keySeenUpdateVersion),
+        announcementId: prefs.getString(_keySeenAnnouncementId),
+      );
+    } catch (_) {
+      return (updateVersion: null, announcementId: null);
+    }
+  }
+
+  Future<void> markHubItemsSeen({
+    String? updateVersion,
+    String? announcementId,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (updateVersion != null && updateVersion.trim().isNotEmpty) {
+        await prefs.setString(_keySeenUpdateVersion, updateVersion.trim());
+      }
+      if (announcementId != null && announcementId.trim().isNotEmpty) {
+        await prefs.setString(_keySeenAnnouncementId, announcementId.trim());
+      }
+    } catch (_) {}
+  }
+
+  /// Obtains a privacy-preserving 32-char anonymous install ID.
+  /// On Android, prefers a one-way SHA-256 hash of app-scoped ANDROID_ID so
+  /// reinstalling the same signed app does not create duplicate phantom devices;
+  /// falls back to a persisted random hex ID elsewhere.
   Future<String> getOrCreateAnonymousInstallId() async {
     final prefs = await SharedPreferences.getInstance();
+    if (Platform.isAndroid) {
+      try {
+        final nativeId = await _launcherChannel
+            .invokeMethod<String>('getAnonymousDeviceId');
+        if (nativeId != null && nativeId.length >= 16) {
+          if (prefs.getString(_keyAnonInstallId) != nativeId) {
+            await prefs.setString(_keyAnonInstallId, nativeId);
+          }
+          return nativeId;
+        }
+      } catch (_) {
+        // Fall through to SharedPreferences random ID (e.g. unit tests).
+      }
+    }
     final existing = prefs.getString(_keyAnonInstallId);
     if (existing != null && existing.length >= 16) {
       return existing;
@@ -147,16 +197,37 @@ class HubCloudService {
   }
 
   /// Sends at most one anonymous daily active ping per Beijing calendar day
-  /// when a Cloudflare Worker endpoint is configured. Never throws.
+  /// (and once immediately after an app version upgrade on the same day so
+  /// version distribution stays accurate). Single-flight guarded & never throws.
   Future<bool> sendDailyPingIfNeeded({
     String appVersion = JwxtConstants.appVersion,
     int buildNumber = JwxtConstants.appBuildNumber,
+  }) {
+    final active = _inFlightPing;
+    if (active != null) return active;
+    final future = _sendDailyPingInternal(
+      appVersion: appVersion,
+      buildNumber: buildNumber,
+    );
+    _inFlightPing = future;
+    future.whenComplete(() {
+      if (identical(_inFlightPing, future)) {
+        _inFlightPing = null;
+      }
+    });
+    return future;
+  }
+
+  Future<bool> _sendDailyPingInternal({
+    required String appVersion,
+    required int buildNumber,
   }) async {
     if (!isCloudConfigured) return false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final today = beijingDayKey(_clock());
-      if (prefs.getString(_keyLastPingDay) == today) {
+      final stamp = '${today}_${appVersion}_$buildNumber';
+      if (prefs.getString(_keyLastPingDay) == stamp) {
         return false;
       }
       final installId = await getOrCreateAnonymousInstallId();
@@ -175,7 +246,7 @@ class HubCloudService {
       );
       if ((res.statusCode ?? 500) < 300) {
         _lastWorkerReachable = true;
-        await prefs.setString(_keyLastPingDay, today);
+        await prefs.setString(_keyLastPingDay, stamp);
         return true;
       }
     } catch (_) {
@@ -305,7 +376,7 @@ class HubCloudService {
         return HubFeedbackResult(
           ok: true,
           feedbackId: id,
-          message: id != null ? '已收到反馈 (#$id)，感谢你的建议' : '已收到反馈，感谢你的建议',
+          message: '感谢你的反馈！',
         );
       }
       final errObj = map?['error'];
