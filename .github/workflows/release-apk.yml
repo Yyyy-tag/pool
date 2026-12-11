@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -84,6 +86,13 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/shuichi-${TAG}.apk"
           (cd dist && sha256sum "shuichi-${TAG}.apk" > SHA256SUMS.txt)
+          dart run .github/scripts/generate_release_notes.dart \
+            --tag "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --apk "dist/shuichi-${TAG}.apk" \
+            --sha "dist/SHA256SUMS.txt" \
+            --out "dist/RELEASE_NOTES.md"
+          cat dist/RELEASE_NOTES.md
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -91,7 +100,8 @@ jobs:
         with:
           tag_name: ${{ steps.prep.outputs.tag }}
           name: 水池 ${{ steps.prep.outputs.tag }}
-          generate_release_notes: true
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: false
           files: |
             dist/shuichi-${{ steps.prep.outputs.tag }}.apk
             dist/SHA256SUMS.txt

@@ -971,11 +971,10 @@ class JwxtClient {
 
       final allRooms = <EmptyRoomItem>[];
       final seenKeys = <String>{};
-      int page = 1;
-      const int pageSize = 500;
-      const int maxPages = 6;
+      const int pageSize = 1000;
+      const int maxPages = 5;
 
-      while (page <= maxPages) {
+      Future<EmptyRoomsPageResult> fetchPage(int pageNum) async {
         final res = await _dio.post<String>(
           '${JwxtConstants.emptyRoomApiPath}?doType=query&gnmkdm=$gnmkdm',
           data: {
@@ -997,7 +996,7 @@ class JwxtClient {
             '_search': 'false',
             'nd': '${DateTime.now().millisecondsSinceEpoch}',
             'queryModel.showCount': '$pageSize',
-            'queryModel.currentPage': '$page',
+            'queryModel.currentPage': '$pageNum',
             'queryModel.sortName': 'cdbh',
             'queryModel.sortOrder': 'asc',
             'time': '1',
@@ -1011,32 +1010,70 @@ class JwxtClient {
             },
           ),
         );
-
         _checkResponseAuth(res);
         final body = res.data ?? '';
         final map = _decodeJsonMap(body);
-        final parsed = JwxtParser.parseEmptyRoomsPage(map);
-
-        int newlyAdded = 0;
-        for (final room in parsed.rooms) {
-          final dedupeKey =
-              '${room.roomId}|${room.roomCode}|${room.roomName}';
-          if (seenKeys.add(dedupeKey)) {
-            allRooms.add(room);
-            newlyAdded++;
-          }
-        }
-
-        final reachedEnd = parsed.rooms.isEmpty ||
-            newlyAdded == 0 ||
-            (parsed.totalCount > 0 && allRooms.length >= parsed.totalCount) ||
-            (parsed.totalPage > 0 && page >= parsed.totalPage) ||
-            parsed.rooms.length < pageSize;
-        if (reachedEnd) break;
-        page++;
+        return JwxtParser.parseEmptyRoomsPage(map);
       }
 
-      _log('ROOMS', '空教室查询完成: 共 ${allRooms.length} 间可用 (拉取 $page 页)');
+      int appendRooms(List<EmptyRoomItem> rooms) {
+        int added = 0;
+        for (final room in rooms) {
+          final dedupeKey = '${room.roomId}|${room.roomCode}|${room.roomName}';
+          if (seenKeys.add(dedupeKey)) {
+            allRooms.add(room);
+            added++;
+          }
+        }
+        return added;
+      }
+
+      final first = await fetchPage(1);
+      final firstAdded = appendRooms(first.rooms);
+      int fetchedPages = 1;
+
+      final firstReachedEnd = first.rooms.isEmpty ||
+          firstAdded == 0 ||
+          (first.totalCount > 0 && allRooms.length >= first.totalCount) ||
+          (first.totalPage > 0 && first.totalPage <= 1) ||
+          (first.totalPage <= 0 &&
+              first.totalCount <= 0 &&
+              first.rooms.length < pageSize);
+
+      if (!firstReachedEnd) {
+        // When server reports totalPage or totalCount, fetch remaining pages
+        // in parallel to cut multi-page latency dramatically.
+        final inferredTotalPages = first.totalPage > 1
+            ? first.totalPage
+            : (first.totalCount > pageSize
+                ? (first.totalCount / pageSize).ceil()
+                : 0);
+        if (inferredTotalPages > 1) {
+          final lastPage = inferredTotalPages.clamp(2, maxPages);
+          final rest = await Future.wait(
+            List.generate(lastPage - 1, (i) => fetchPage(i + 2)),
+          );
+          fetchedPages += rest.length;
+          for (final p in rest) {
+            appendRooms(p.rooms);
+          }
+        } else {
+          int page = 2;
+          while (page <= maxPages) {
+            final next = await fetchPage(page);
+            fetchedPages++;
+            final added = appendRooms(next.rooms);
+            if (next.rooms.isEmpty ||
+                added == 0 ||
+                next.rooms.length < pageSize) {
+              break;
+            }
+            page++;
+          }
+        }
+      }
+
+      _log('ROOMS', '空教室查询完成: 共 ${allRooms.length} 间可用 (拉取 $fetchedPages 页)');
       return allRooms;
     });
   }

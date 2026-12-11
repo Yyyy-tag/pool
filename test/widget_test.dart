@@ -270,7 +270,9 @@ void main() {
     expect(find.text('学期第 1 周'), findsNothing);
     expect(find.text('每日最多一次'), findsNothing);
 
-    // Open 动态头像 picker and switch to duck_2
+    // Open 动态头像 picker and switch to duck_2 (triggers crisp tickVibrate haptic)
+    final ticksBeforeAvatar =
+        oiiaCalls.where((m) => m == 'tickVibrate').length;
     await tester.tap(find.byKey(const ValueKey('profile_dynamic_avatar')));
     await pumpFrames();
     expect(find.text('动态头像'), findsOneWidget);
@@ -279,6 +281,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('avatar_opt_duck_2')));
     await pumpFrames();
     expect(controller.uiPrefs.avatarId, 'duck_2');
+    expect(
+      oiiaCalls.where((m) => m == 'tickVibrate').length,
+      greaterThanOrEqualTo(ticksBeforeAvatar + 2),
+    );
 
     // Open 作息与校历 and verify left/right swipeable 作息时间 | 学校校历 PageView
     await tester.tap(find.text('作息与校历'));

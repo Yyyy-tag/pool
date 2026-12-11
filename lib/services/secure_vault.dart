@@ -41,9 +41,14 @@ class SecureVault {
 
   Future<SavedCredentials?> loadCredentials() async {
     try {
-      final studentId = await _secureStorage.read(key: _keyStudentId);
-      final password = await _secureStorage.read(key: _keyPassword);
-      final prefs = await SharedPreferences.getInstance();
+      final results = await Future.wait<dynamic>([
+        _secureStorage.read(key: _keyStudentId),
+        _secureStorage.read(key: _keyPassword),
+        SharedPreferences.getInstance(),
+      ]);
+      final studentId = results[0] as String?;
+      final password = results[1] as String?;
+      final prefs = results[2] as SharedPreferences;
       final autoLogin = prefs.getBool(_keyAutoLogin) ?? true;
       if (studentId == null ||
           studentId.trim().isEmpty ||

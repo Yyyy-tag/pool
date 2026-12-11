@@ -47,6 +47,17 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Compress arm64 native .so inside APK (cuts ~20 MB APK down to ~8 MB for direct/in-app downloads)
+            useLegacyPackaging = true
+            excludes += listOf(
+                "lib/x86/**",
+                "lib/x86_64/**",
+                "lib/armeabi-v7a/**",
+                "lib/mips/**",
+                "lib/mips64/**"
+            )
+        }
         resources {
             excludes += listOf(
                 "META-INF/LICENSE*",
@@ -54,8 +65,11 @@ android {
                 "META-INF/AL2.0",
                 "META-INF/LGPL2.1",
                 "META-INF/androidx/**/LICENSE.txt",
+                "META-INF/*.version",
+                "META-INF/com.android.tools/**",
                 "DebugProbesKt.bin",
-                "kotlin-tooling-metadata.json"
+                "kotlin-tooling-metadata.json",
+                "kotlin/**"
             )
         }
     }

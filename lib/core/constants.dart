@@ -1,7 +1,7 @@
 class JwxtConstants {
   static const String appName = '水池';
-  static const String appVersion = '2.1.22';
-  static const int appBuildNumber = 29;
+  static const String appVersion = '2.1.23';
+  static const int appBuildNumber = 30;
   static const String schoolName = '河北水利电力学院';
   static const String defaultBaseUrl = 'https://jwxt.hbwe.edu.cn/jwglxt';
   static const String schoolCalendarUrl = 'https://jiaowu.hbwe.edu.cn/xl.htm';

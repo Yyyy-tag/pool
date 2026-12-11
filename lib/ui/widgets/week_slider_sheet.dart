@@ -1,18 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-const _hapticChannel = MethodChannel('cn.edu.hbwe.shuichi/oiia');
+import '../../core/haptics.dart';
 
-void _triggerWeekTickHaptic() {
-  unawaited(
-    _hapticChannel.invokeMethod<bool>('tickVibrate').catchError((_) {
-      HapticFeedback.selectionClick();
-      return false;
-    }),
-  );
-}
+void _triggerWeekTickHaptic() => ShuichiHaptics.tick();
 
 /// Compact, translucent bottom sheet with a tactile haptic week slider (1–20).
 /// Calls [onWeekChanged] immediately as the user drags so the timetable or

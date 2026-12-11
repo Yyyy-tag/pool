@@ -35,8 +35,8 @@ class LocalCacheService {
   static const _keySchoolCalendars = 'cache_school_calendars_v2';
   static const _keyLastSyncPrefix = 'cache_last_sync_v1_';
 
-  static const _maxRoomSnapshots = 8;
-  static const _maxRoomSchedules = 12;
+  static const _maxRoomSnapshots = 24;
+  static const _maxRoomSchedules = 16;
   static const _preservedTempFiles = {'oiia_loop.ogg', 'oiia_wu.wav'};
 
   /// Fast in-memory L1 caches so switching periods/buildings/rooms is 0ms.
@@ -278,14 +278,79 @@ class LocalCacheService {
     }
   }
 
-  /// Caches empty-room query snapshots in LRU-bounded temp files (max 8 recent slots).
+  /// Synchronous L1 memory-cache peek so switching back to a previously viewed
+  /// date or period renders on the EXACT same frame with zero spinner flash.
+  CachedEmptyRooms? peekEmptyRoomsCache(
+    String queryKey, {
+    Duration maxAge = const Duration(hours: 12),
+  }) {
+    final mem = _roomsMemCache[queryKey];
+    if (mem == null) return null;
+    if (DateTime.now().difference(mem.cachedAt) > maxAge) {
+      _roomsMemCache.remove(queryKey);
+      return null;
+    }
+    return mem;
+  }
+
+  /// Gently warms recently saved disk empty-room snapshots into L1 RAM so even
+  /// after an app restart, switching across cached dates/periods has 0ms flash.
+  Future<void> prewarmEmptyRoomsMemCache({
+    Duration maxAge = const Duration(hours: 12),
+    int maxEntries = 10,
+  }) async {
+    final dir = await _tryTempSubdir('rooms');
+    if (dir == null) return;
+    try {
+      final files = <({File file, DateTime modified})>[];
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File || !entity.path.endsWith('.json')) continue;
+        try {
+          final stat = await entity.stat();
+          files.add((file: entity, modified: stat.modified));
+        } catch (_) {}
+      }
+      files.sort((a, b) => b.modified.compareTo(a.modified));
+      int loaded = 0;
+      for (final item in files) {
+        if (loaded >= maxEntries) break;
+        final name = item.file.uri.pathSegments.last;
+        final key = name.endsWith('.json')
+            ? name.substring(0, name.length - 5)
+            : name;
+        if (_roomsMemCache.containsKey(key)) continue;
+        try {
+          final map = Map<String, dynamic>.from(
+            jsonDecode(await item.file.readAsString()) as Map,
+          );
+          final cachedAt = DateTime.tryParse('${map['cachedAt']}') ??
+              DateTime.fromMillisecondsSinceEpoch(0);
+          if (DateTime.now().difference(cachedAt) > maxAge) continue;
+          final savedKey = (map['queryKey'] ?? '').toString().trim();
+          final effectiveKey = savedKey.isNotEmpty ? savedKey : key;
+          final rooms = (map['rooms'] as List? ?? const [])
+              .map((e) =>
+                  EmptyRoomItem.fromJson(Map<String, dynamic>.from(e as Map)))
+              .toList();
+          _roomsMemCache[effectiveKey] =
+              CachedEmptyRooms(rooms: rooms, cachedAt: cachedAt);
+          loaded++;
+          // Yield a frame between files so prewarm never causes UI jank.
+          await Future<void>.delayed(Duration.zero);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  /// Caches empty-room query snapshots in LRU-bounded temp files (max 24 recent slots).
   Future<void> saveEmptyRoomsCache(
     String queryKey,
     List<EmptyRoomItem> rooms,
   ) async {
     final entry = CachedEmptyRooms(rooms: rooms, cachedAt: DateTime.now());
+    _roomsMemCache.remove(queryKey);
     _roomsMemCache[queryKey] = entry;
-    if (_roomsMemCache.length > _maxRoomSnapshots) {
+    while (_roomsMemCache.length > _maxRoomSnapshots) {
       _roomsMemCache.remove(_roomsMemCache.keys.first);
     }
     final dir = await _tryTempSubdir('rooms');
@@ -294,6 +359,7 @@ class LocalCacheService {
         final f = File('${dir.path}/${_safeKeyFile(queryKey)}.json');
         await f.writeAsString(
           jsonEncode({
+            'queryKey': queryKey,
             'cachedAt': entry.cachedAt.toIso8601String(),
             'rooms': rooms.map((e) => e.toJson()).toList(),
           }),

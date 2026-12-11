@@ -1593,11 +1593,13 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(controller.loadingRooms, isTrue);
 
-      // 3. Rapidly switch back to cached Date A before B finishes
-      await controller.queryEmptyRooms(queryA);
+      // 3. Rapidly switch back to cached Date A before B finishes:
+      //    L1 synchronous peek updates state BEFORE any await -> 0ms zero flash!
+      final switchBackFuture = controller.queryEmptyRooms(queryA);
       expect(controller.loadingRooms, isFalse);
       expect(controller.emptyRooms.map((r) => r.roomId), ['A101']);
       expect(controller.loadedEmptyRoomsQueryKey, queryA.cacheKey);
+      await switchBackFuture;
 
       // 4. Slow Date B finally returns: must NOT overwrite currently displayed Date A,
       //    yet should still populate cache for Date B!
@@ -1626,6 +1628,14 @@ void main() {
 class _InMemoryEmptyRoomCache extends LocalCacheService {
   final Map<String, CachedEmptyRooms> _store = {};
   List<EmptyRoomItem> _catalog = const [];
+
+  @override
+  CachedEmptyRooms? peekEmptyRoomsCache(
+    String queryKey, {
+    Duration maxAge = const Duration(hours: 12),
+  }) {
+    return _store[queryKey];
+  }
 
   @override
   Future<void> saveEmptyRoomsCache(

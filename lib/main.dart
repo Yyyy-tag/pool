@@ -25,17 +25,40 @@ class HbweJwxtApp extends StatefulWidget {
 }
 
 class _HbweJwxtAppState extends State<HbweJwxtApp> {
+  static final ThemeData _lightTheme = AppTheme.light();
+  static final ThemeData _darkTheme = AppTheme.dark();
+
   late final AppController _controller;
+  late bool _initializing;
+  late bool _isAuthenticated;
 
   @override
   void initState() {
     super.initState();
     _controller = widget.controller ?? AppController();
+    _initializing = _controller.initializing;
+    _isAuthenticated = _controller.isAuthenticated;
+    _controller.addListener(_onAuthStageChanged);
     _controller.bootstrap();
+  }
+
+  void _onAuthStageChanged() {
+    if (!mounted) return;
+    final nextInit = _controller.initializing;
+    final nextAuth = _controller.isAuthenticated;
+    // Only rebuild the root route when switching between Splash / Login / MainShell;
+    // normal data updates never rebuild MainShell from the top of the tree.
+    if (nextInit != _initializing || nextAuth != _isAuthenticated) {
+      setState(() {
+        _initializing = nextInit;
+        _isAuthenticated = nextAuth;
+      });
+    }
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onAuthStageChanged);
     if (widget.controller == null) {
       _controller.dispose();
     }
@@ -44,24 +67,25 @@ class _HbweJwxtAppState extends State<HbweJwxtApp> {
 
   @override
   Widget build(BuildContext context) {
+    final Widget home;
+    if (_initializing) {
+      home = const _SplashLoadingView();
+    } else if (!_isAuthenticated) {
+      home = ListenableBuilder(
+        listenable: _controller,
+        builder: (_, _) => LoginScreen(controller: _controller),
+      );
+    } else {
+      home = MainShell(controller: _controller);
+    }
+
     return MaterialApp(
       title: JwxtConstants.appName,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
       themeMode: ThemeMode.light,
-      home: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          if (_controller.initializing) {
-            return const _SplashLoadingView();
-          }
-          if (!_controller.isAuthenticated) {
-            return LoginScreen(controller: _controller);
-          }
-          return MainShell(controller: _controller);
-        },
-      ),
+      home: home,
     );
   }
 }

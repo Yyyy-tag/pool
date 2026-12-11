@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 
 import '../../core/constants.dart';
+import '../../core/haptics.dart';
 import '../../state/app_controller.dart';
 import '../widgets/oiia_cat_easter_egg.dart';
 import '../widgets/shuichi_hub_button.dart';
@@ -85,6 +86,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _showAvatarPicker(BuildContext context) async {
+    ShuichiHaptics.tick();
     final currentId = ShuichiAvatars.normalizeId(controller.uiPrefs.avatarId);
     final selected = await showModalBottomSheet<String>(
       context: context,
@@ -707,7 +709,10 @@ class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
         final isSelected = opt.id == widget.currentId;
         return GestureDetector(
           key: ValueKey('avatar_opt_${opt.id}'),
-          onTap: () => Navigator.pop(context, opt.id),
+          onTap: () {
+            ShuichiHaptics.tick();
+            Navigator.pop(context, opt.id);
+          },
           child: LayoutBuilder(
             builder: (_, constraints) {
               final side = constraints.biggest.shortestSide;

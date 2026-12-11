@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../core/bitmask_utils.dart';
 import '../core/constants.dart';
@@ -302,7 +303,8 @@ class AppController extends ChangeNotifier {
     _selectedTerm = AcademicTerm(xnm: def.xnm, xqm: def.xqm);
     _gradesTerm = AcademicTerm(xnm: def.xnm, xqm: def.xqm);
 
-    // Phase 1: Load core startup preferences in parallel (eliminates sequential await waterfall!)
+    // Phase 1: Load ONLY core startup preferences needed for Frame 1 in parallel
+    // (deferring secondary Keystore reads like zq2ke token until after Frame 1).
     final initResults = await Future.wait<dynamic>([
       vault.getBaseUrl(),
       vault.getAllowBadCert(),
@@ -311,7 +313,6 @@ class AppController extends ChangeNotifier {
       vault.loadCredentials(),
       vault.getScheduleConfig(),
       vault.getUiPreferences(),
-      vault.loadZq2keToken(),
       cache.loadEndpoints(),
       cache.loadProfile(),
       cache.loadTimetable(_selectedTerm.xnm, _selectedTerm.xqm),
@@ -327,12 +328,11 @@ class AppController extends ChangeNotifier {
     _savedCredentials = initResults[4] as SavedCredentials?;
     _scheduleConfig = initResults[5] as ScheduleConfig;
     _uiPrefs = initResults[6] as UiPreferences;
-    _zq2keToken = initResults[7] as String?;
-    final endpoints = initResults[8] as DiscoveredEndpoints;
-    final cachedProfile = initResults[9] as StudentProfile?;
-    _timetable = initResults[10] as TimetableData?;
-    _lastSyncedAt = initResults[11] as DateTime?;
-    final hubSeen = initResults[12] as ({String? updateVersion, String? announcementId});
+    final endpoints = initResults[7] as DiscoveredEndpoints;
+    final cachedProfile = initResults[8] as StudentProfile?;
+    _timetable = initResults[9] as TimetableData?;
+    _lastSyncedAt = initResults[10] as DateTime?;
+    final hubSeen = initResults[11] as ({String? updateVersion, String? announcementId});
     _seenUpdateVersion = hubSeen.updateVersion;
     _seenAnnouncementId = hubSeen.announcementId;
 
@@ -382,8 +382,13 @@ class AppController extends ChangeNotifier {
         _exams = (acad[1] as List<ExamItem>?) ?? const [];
         _cetData = (acad[2] as CetData?) ?? const CetData();
       } else if (_uiPrefs.defaultTab == AppTabId.secondClass) {
-        _secondClass = await cache.loadSecondClass();
+        final secRes = await Future.wait<dynamic>([
+          vault.loadZq2keToken(),
+          cache.loadSecondClass(),
+        ]);
         if (_disposed) return;
+        _zq2keToken = secRes[0] as String?;
+        _secondClass = secRes[1] as SecondClassData?;
       }
 
       // Render Frame 1 immediately with zero blocking disk I/O!
@@ -399,28 +404,53 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _hydrateSecondaryModulesDeferred() async {
-    await Future<void>.delayed(const Duration(milliseconds: 120));
+    // Wait until the first frame is fully painted and Android's app-open window
+    // animation settles so cold start stays locked at 60/120fps without jank.
+    try {
+      await SchedulerBinding.instance.endOfFrame;
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 300));
     if (_disposed || !_isAuthenticated || _isDemoMode) return;
 
-    final secondary = await Future.wait<dynamic>([
+    // Paced micro-chunks (16ms yield between groups) so multiple JSON decodes
+    // never pile up on a single UI frame.
+    if (_zq2keToken == null) {
+      _zq2keToken = await vault.loadZq2keToken();
+      if (_disposed || _isDemoMode) return;
+    }
+
+    final acadChunk = await Future.wait<dynamic>([
       cache.loadGrades(_gradesTerm.xnm, _gradesTerm.xqm),
       cache.loadExams(_selectedTerm.xnm, _selectedTerm.xqm),
+    ]);
+    if (_disposed || _isDemoMode) return;
+    _grades = (acadChunk[0] as List<GradeItem>?) ?? const [];
+    _exams = (acadChunk[1] as List<ExamItem>?) ?? const [];
+
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+    if (_disposed || _isDemoMode) return;
+
+    final roomChunk = await Future.wait<dynamic>([
       cache.loadRoomFilters(),
       cache.loadAllRoomsCatalog(),
       cache.loadSecondClass(),
+    ]);
+    if (_disposed || _isDemoMode) return;
+    _roomFilters =
+        (roomChunk[0] as RoomFilterOptions?) ?? const RoomFilterOptions();
+    _allRoomsCatalog = (roomChunk[1] as List<EmptyRoomItem>?) ?? const [];
+    _secondClass = roomChunk[2] as SecondClassData?;
+
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+    if (_disposed || _isDemoMode) return;
+
+    final extraChunk = await Future.wait<dynamic>([
       cache.loadCetData(),
       cache.loadSchoolCalendars(),
     ]);
     if (_disposed || _isDemoMode) return;
 
-    _grades = (secondary[0] as List<GradeItem>?) ?? const [];
-    _exams = (secondary[1] as List<ExamItem>?) ?? const [];
-    _roomFilters =
-        (secondary[2] as RoomFilterOptions?) ?? const RoomFilterOptions();
-    _allRoomsCatalog = (secondary[3] as List<EmptyRoomItem>?) ?? const [];
-    _secondClass = secondary[4] as SecondClassData?;
-
-    final rawCet = (secondary[5] as CetData?) ?? const CetData();
+    final rawCet = (extraChunk[0] as CetData?) ?? const CetData();
     final validity = <String, bool>{};
     for (final rec in rawCet.scores) {
       final p = rec.reportImagePath.trim();
@@ -435,15 +465,21 @@ class AppController extends ChangeNotifier {
     }
 
     _schoolCalendars = SchoolCalendarService.deduplicateCalendars(
-      (secondary[6] as List<SchoolCalendarItem>?) ?? const [],
+      (extraChunk[1] as List<SchoolCalendarItem>?) ?? const [],
     );
-    _safeNotify();
 
-    // Prune any bloated legacy SharedPreferences room snapshots silently in the background
+    // Only notify active UI if the user started on a secondary module; when on
+    // Timetable, avoid an unnecessary full timetable repaint right after launch.
+    if (_uiPrefs.defaultTab != AppTabId.timetable) {
+      _safeNotify();
+    }
+
+    // Warm recent empty-room snapshots into L1 RAM & prune legacy cache silently
+    unawaited(cache.prewarmEmptyRoomsMemCache(maxEntries: 8));
     unawaited(cache.pruneLegacySharedPreferences());
 
-    // Phase 3: Kick off network sync after initial animation/paint completes (~350ms total)
-    await Future<void>.delayed(const Duration(milliseconds: 240));
+    // Phase 3: Kick off network sync gently once launch animations & hydration settle
+    await Future<void>.delayed(const Duration(milliseconds: 420));
     if (_disposed || !_isAuthenticated || _isDemoMode) return;
     unawaitedSyncAll();
     if (_zq2keToken != null && _zq2keToken!.isNotEmpty) {
@@ -945,6 +981,15 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Synchronous L1 cache peek for instant zero-flash date/period switches.
+  CachedEmptyRooms? peekEmptyRooms(EmptyRoomQuery query) {
+    if (_isDemoMode || query.keyword.trim().isNotEmpty) return null;
+    return cache.peekEmptyRoomsCache(query.cacheKey);
+  }
+
+  /// Gently warms disk empty-room snapshots into RAM without blocking UI.
+  Future<void> prewarmEmptyRoomsCache() => cache.prewarmEmptyRoomsMemCache();
+
   /// Invalidates any in-flight empty-room query immediately (e.g. when the user
   /// switches date/period or clears all selected periods) so stale responses
   /// can never overwrite the currently selected view.
@@ -967,10 +1012,6 @@ class AppController extends ChangeNotifier {
     _roomsError = null;
 
     if (_isDemoMode) {
-      _loadingRooms = true;
-      _safeNotify();
-      await Future<void>.delayed(const Duration(milliseconds: 90));
-      if (seq != _emptyRoomsRequestSeq) return;
       _emptyRooms = DemoDataFactory.emptyRooms(query);
       _loadedEmptyRoomsQueryKey = query.cacheKey;
       _roomsFromCache = false;
@@ -981,8 +1022,22 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    // Check fast local cache first when not forcing a refresh
+    // Fast synchronous L1 RAM cache hit BEFORE any await: eliminates spinner
+    // flash completely when switching back to any cached date or period!
     if (!forceRefresh && query.keyword.trim().isEmpty) {
+      final memHit = cache.peekEmptyRoomsCache(query.cacheKey);
+      if (memHit != null) {
+        _emptyRooms = memHit.rooms;
+        _loadedEmptyRoomsQueryKey = query.cacheKey;
+        _roomsFromCache = true;
+        _roomsCachedAt = memHit.cachedAt;
+        _roomsError = null;
+        _loadingRooms = false;
+        _safeNotify();
+        return;
+      }
+
+      // L2 disk cache check
       final cached = await cache.loadEmptyRoomsCache(query.cacheKey);
       if (seq != _emptyRoomsRequestSeq) return;
       if (cached != null) {
@@ -1001,11 +1056,12 @@ class AppController extends ChangeNotifier {
     _loadingRooms = true;
     _safeNotify();
 
+    // Never let room filter metadata block the live empty-room request.
+    if (_roomFilters.isEmpty) {
+      unawaited(_syncRoomFiltersInternal().catchError((_) {}));
+    }
+
     try {
-      if (_roomFilters.isEmpty) {
-        await _syncRoomFiltersInternal();
-        if (seq != _emptyRoomsRequestSeq) return;
-      }
       final fetched = await client.fetchEmptyRooms(query);
       // Always persist fetched result to local cache for future instant switches,
       // even if the user has already switched to another date/period.
@@ -1048,6 +1104,26 @@ class AppController extends ChangeNotifier {
         _safeNotify();
       }
     }
+  }
+
+  /// Silently prefetches a single adjacent uncached empty-room slot into local
+  /// cache without mutating UI state, so tapping the next period is instant.
+  Future<void> prefetchEmptyRoomSlot(EmptyRoomQuery query) async {
+    if (_disposed || _isDemoMode || _loadingRooms) return;
+    if (query.keyword.trim().isNotEmpty) return;
+    if (cache.peekEmptyRoomsCache(query.cacheKey) != null) return;
+    final diskHit = await cache.loadEmptyRoomsCache(query.cacheKey);
+    if (diskHit != null || _disposed || _loadingRooms) return;
+    final startSeq = _emptyRoomsRequestSeq;
+    try {
+      final fetched = await client.fetchEmptyRooms(query);
+      if (_disposed) return;
+      // Save regardless so switching there later is instant.
+      await cache.saveEmptyRoomsCache(query.cacheKey, fetched);
+      if (startSeq == _emptyRoomsRequestSeq && !_disposed) {
+        _allRoomsCatalog = await cache.mergeAllRoomsCatalog(fetched);
+      }
+    } catch (_) {}
   }
 
   /// Synchronous L1 memory cache peek for instant zero-jank room detail sheet open.

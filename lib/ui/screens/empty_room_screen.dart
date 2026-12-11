@@ -81,6 +81,8 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   final _keywordCtrl = TextEditingController();
   final _searchFocusNode = FocusNode();
   Timer? _debounce;
+  Timer? _prefetchTimer;
+  Timer? _catalogTimer;
 
   static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
   static const _periodBlocks = [
@@ -105,8 +107,14 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
         widget.controller.scheduleConfig.currentPeriodBlock(now).toSet();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(widget.controller.prewarmEmptyRoomsCache());
       _runQuery(forceRefresh: false);
-      widget.controller.ensureAllRoomsCatalogLoaded();
+      // Defer full-campus catalog fetch so it never competes on JWXT with the
+      // user's primary empty-room query.
+      _catalogTimer = Timer(const Duration(milliseconds: 1500), () {
+        if (mounted) widget.controller.ensureAllRoomsCatalogLoaded();
+      });
     });
   }
 
@@ -114,6 +122,8 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
+    _prefetchTimer?.cancel();
+    _catalogTimer?.cancel();
     _weekdayPageController.dispose();
     _keywordCtrl.dispose();
     _searchFocusNode.dispose();
@@ -186,34 +196,83 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     }
   }
 
+  EmptyRoomQuery _currentQuery() {
+    final term = widget.controller.selectedTerm;
+    return EmptyRoomQuery(
+      xnm: term.xnm,
+      xqm: term.xqm,
+      week: _selectedWeek,
+      dayOfWeek: _selectedDayOfWeek,
+      periods: Set<int>.from(_selectedPeriods),
+    );
+  }
+
   void _scheduleAutoQuery({bool forceRefresh = false}) {
     _debounce?.cancel();
-    // Immediately invalidate any in-flight request from the previous date/period
-    // so a slow network response can never overwrite the newly selected slot.
+    _prefetchTimer?.cancel();
+    if (_selectedPeriods.isEmpty) {
+      widget.controller.cancelPendingEmptyRoomsQuery();
+      return;
+    }
+    // If the newly selected slot is ALREADY hot in L1 memory cache, switch
+    // synchronously with 0ms debounce and zero spinner flash!
+    if (!forceRefresh && widget.controller.peekEmptyRooms(_currentQuery()) != null) {
+      unawaited(_runQuery(forceRefresh: false));
+      return;
+    }
+    // Otherwise invalidate any stale in-flight request and debounce rapid taps.
     widget.controller.cancelPendingEmptyRoomsQuery();
-    if (_selectedPeriods.isEmpty) return;
-    _debounce = Timer(const Duration(milliseconds: 110), () {
+    _debounce = Timer(const Duration(milliseconds: 90), () {
       if (mounted) _runQuery(forceRefresh: forceRefresh);
     });
   }
 
   Future<void> _runQuery({bool forceRefresh = false}) async {
     _debounce?.cancel();
+    _prefetchTimer?.cancel();
     if (_selectedPeriods.isEmpty) {
       widget.controller.cancelPendingEmptyRoomsQuery();
       return;
     }
-    final term = widget.controller.selectedTerm;
+    final query = _currentQuery();
     await widget.controller.queryEmptyRooms(
-      EmptyRoomQuery(
-        xnm: term.xnm,
-        xqm: term.xqm,
-        week: _selectedWeek,
-        dayOfWeek: _selectedDayOfWeek,
-        periods: Set<int>.from(_selectedPeriods),
-      ),
+      query,
       forceRefresh: forceRefresh,
     );
+    if (mounted) {
+      _scheduleAdjacentPeriodPrefetch(query);
+    }
+  }
+
+  void _scheduleAdjacentPeriodPrefetch(EmptyRoomQuery current) {
+    _prefetchTimer?.cancel();
+    if (widget.controller.isDemoMode) return;
+    // Gently pre-warm the single next period block after 550ms idle so tapping
+    // the next class slot is instantaneous without overloading JWXT.
+    int? currentBlockIdx;
+    for (int i = 0; i < _periodBlocks.length; i++) {
+      final blk = _periodBlocks[i].periods;
+      if (blk.length == current.periods.length &&
+          blk.every(current.periods.contains)) {
+        currentBlockIdx = i;
+        break;
+      }
+    }
+    if (currentBlockIdx == null || currentBlockIdx + 1 >= _periodBlocks.length) {
+      return;
+    }
+    final nextQuery = EmptyRoomQuery(
+      xnm: current.xnm,
+      xqm: current.xqm,
+      week: current.week,
+      dayOfWeek: current.dayOfWeek,
+      periods: _periodBlocks[currentBlockIdx + 1].periods.toSet(),
+    );
+    if (widget.controller.peekEmptyRooms(nextQuery) != null) return;
+    _prefetchTimer = Timer(const Duration(milliseconds: 550), () {
+      if (!mounted) return;
+      unawaited(widget.controller.prefetchEmptyRoomSlot(nextQuery));
+    });
   }
 
   void _applyNowPreset() {
@@ -959,72 +1018,94 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                               : ShuichiRefreshWrapper(
                                   onRefresh: () =>
                                       _runQuery(forceRefresh: true),
-                                  child: loading && currentFreeRooms.isEmpty
-                                      ? const Center(
-                                          child: CircularProgressIndicator())
-                                      : error != null
-                                          ? ListView(
-                                              padding: const EdgeInsets.all(24),
-                                              children: [
-                                                const SizedBox(height: 44),
-                                                Icon(Icons.wifi_off_rounded,
-                                                    size: 44,
-                                                    color:
-                                                        Colors.orange.shade400),
-                                                const SizedBox(height: 10),
-                                                Text(
-                                                  error,
-                                                  textAlign: TextAlign.center,
-                                                  style: const TextStyle(
-                                                      fontSize: 13.5),
-                                                ),
-                                                const SizedBox(height: 12),
-                                                Center(
-                                                  child: FilledButton.tonal(
-                                                    onPressed: () => _runQuery(
-                                                        forceRefresh: true),
-                                                    child: const Text('重试'),
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 140),
+                                    switchInCurve: Curves.easeOutCubic,
+                                    switchOutCurve: Curves.easeInCubic,
+                                    child: loading && currentFreeRooms.isEmpty
+                                        ? const Center(
+                                            key: ValueKey('rooms_loading'),
+                                            child: CircularProgressIndicator(),
+                                          )
+                                        : error != null
+                                            ? ListView(
+                                                key: const ValueKey(
+                                                    'rooms_error'),
+                                                padding:
+                                                    const EdgeInsets.all(24),
+                                                children: [
+                                                  const SizedBox(height: 44),
+                                                  Icon(Icons.wifi_off_rounded,
+                                                      size: 44,
+                                                      color: Colors
+                                                          .orange.shade400),
+                                                  const SizedBox(height: 10),
+                                                  Text(
+                                                    error,
+                                                    textAlign: TextAlign.center,
+                                                    style: const TextStyle(
+                                                        fontSize: 13.5),
                                                   ),
-                                                ),
-                                              ],
-                                            )
-                                          : sectionEntries.isEmpty
-                                              ? ListView(
-                                                  padding:
-                                                      const EdgeInsets.all(28),
-                                                  children: [
-                                                    const SizedBox(height: 52),
-                                                    Icon(
-                                                      Icons
-                                                          .meeting_room_outlined,
-                                                      size: 46,
-                                                      color:
-                                                          Colors.grey.shade400,
+                                                  const SizedBox(height: 12),
+                                                  Center(
+                                                    child: FilledButton.tonal(
+                                                      onPressed: () =>
+                                                          _runQuery(
+                                                              forceRefresh:
+                                                                  true),
+                                                      child: const Text('重试'),
                                                     ),
-                                                    const SizedBox(height: 10),
-                                                    const Text(
-                                                      '暂无空闲教室',
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      style: TextStyle(
-                                                        fontSize: 15,
-                                                        fontWeight:
-                                                            FontWeight.w800,
+                                                  ),
+                                                ],
+                                              )
+                                            : sectionEntries.isEmpty
+                                                ? ListView(
+                                                    key: const ValueKey(
+                                                        'rooms_empty'),
+                                                    padding:
+                                                        const EdgeInsets.all(
+                                                            28),
+                                                    children: [
+                                                      const SizedBox(
+                                                          height: 52),
+                                                      Icon(
+                                                        Icons
+                                                            .meeting_room_outlined,
+                                                        size: 46,
+                                                        color: Colors
+                                                            .grey.shade400,
                                                       ),
-                                                    ),
-                                                  ],
-                                                )
-                                              : ListView.builder(
-                                                  padding:
-                                                      const EdgeInsets.fromLTRB(
-                                                          10, 6, 12, 24),
-                                                  addAutomaticKeepAlives: false,
-                                                  itemCount:
-                                                      sectionEntries.length,
-                                                  itemBuilder: (context, idx) =>
-                                                      _buildSectionItem(
-                                                          sectionEntries[idx]),
-                                                ),
+                                                      const SizedBox(
+                                                          height: 10),
+                                                      const Text(
+                                                        '暂无空闲教室',
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: TextStyle(
+                                                          fontSize: 15,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  )
+                                                : ListView.builder(
+                                                    key: const ValueKey(
+                                                        'rooms_list'),
+                                                    padding: const EdgeInsets
+                                                        .fromLTRB(
+                                                        10, 6, 12, 24),
+                                                    addAutomaticKeepAlives:
+                                                        false,
+                                                    itemCount:
+                                                        sectionEntries.length,
+                                                    itemBuilder:
+                                                        (context, idx) =>
+                                                            _buildSectionItem(
+                                                                sectionEntries[
+                                                                    idx]),
+                                                  ),
+                                  ),
                                 ),
                         ),
                       ],

@@ -21,12 +21,14 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   late AppTabId _activeTab;
+  late List<AppTabId> _navTabs;
   final Set<AppTabId> _mountedTabs = {};
   bool _captchaDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    _navTabs = List<AppTabId>.from(widget.controller.uiPrefs.navTabs);
     _activeTab = widget.controller.uiPrefs.defaultTab;
     _mountedTabs.add(_activeTab);
     widget.controller.addListener(_handleControllerUpdates);
@@ -38,11 +40,26 @@ class _MainShellState extends State<MainShell> {
     super.dispose();
   }
 
+  bool _sameTabs(List<AppTabId> a, List<AppTabId> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   void _handleControllerUpdates() {
     if (!mounted) return;
     final navTabs = widget.controller.uiPrefs.navTabs;
-    if (!navTabs.contains(_activeTab)) {
-      setState(() => _activeTab = navTabs.first);
+    final tabsChanged = !_sameTabs(_navTabs, navTabs);
+    final activeMissing = !navTabs.contains(_activeTab);
+    if (tabsChanged || activeMissing) {
+      setState(() {
+        _navTabs = List<AppTabId>.from(navTabs);
+        if (activeMissing) {
+          _activeTab = _navTabs.first;
+        }
+      });
     }
     if (widget.controller.pendingCaptcha != null && !_captchaDialogOpen) {
       _captchaDialogOpen = true;
@@ -121,7 +138,13 @@ class _MainShellState extends State<MainShell> {
                   }
                   return TickerMode(
                     enabled: tab == activeTab,
-                    child: RepaintBoundary(child: _pageFor(tab)),
+                    child: RepaintBoundary(
+                      child: _ActiveTabScope(
+                        controller: c,
+                        active: tab == activeTab,
+                        builder: (_) => _pageFor(tab),
+                      ),
+                    ),
                   );
                 }).toList(),
               ),
@@ -150,4 +173,53 @@ class _MainShellState extends State<MainShell> {
       ),
     );
   }
+}
+
+/// Scopes [AppController] rebuilds exclusively to the currently visible tab so
+/// inactive tabs inside [IndexedStack] never perform wasted rebuild/layout work
+/// during cold start, empty-room switching, or background syncs.
+class _ActiveTabScope extends StatefulWidget {
+  final AppController controller;
+  final bool active;
+  final WidgetBuilder builder;
+
+  const _ActiveTabScope({
+    required this.controller,
+    required this.active,
+    required this.builder,
+  });
+
+  @override
+  State<_ActiveTabScope> createState() => _ActiveTabScopeState();
+}
+
+class _ActiveTabScopeState extends State<_ActiveTabScope> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActiveTabScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onChanged);
+      widget.controller.addListener(_onChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (!mounted || !widget.active) return;
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
