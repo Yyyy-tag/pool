@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'core/app_theme.dart';
 import 'core/constants.dart';
@@ -8,6 +11,10 @@ import 'ui/screens/main_shell.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Lock orientation to portrait even when system auto-rotate is enabled
+  unawaited(
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]),
+  );
   // Keep decoded image RAM bounded so large calendars / CET reports never trigger GC jank
   final imgCache = PaintingBinding.instance.imageCache;
   imgCache.maximumSize = 60;

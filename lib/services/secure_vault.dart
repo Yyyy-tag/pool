@@ -1,14 +1,19 @@
 import 'dart:convert';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants.dart';
 import '../models/models.dart';
 
-/// Stores student credentials securely in Android Keystore / iOS Keychain
-/// and lightweight non-sensitive preferences in SharedPreferences.
+/// Stores student credentials securely via MainActivity's hardware-backed
+/// Android Keystore AES-256-GCM MethodChannel (`cn.edu.hbwe.shuichi/vault`,
+/// zero third-party Tink/JNI bloat) and lightweight non-sensitive preferences
+/// in SharedPreferences.
 class SecureVault {
+  static const MethodChannel _vaultChannel =
+      MethodChannel('cn.edu.hbwe.shuichi/vault');
+
   static const _keyStudentId = 'hbwe_student_id';
   static const _keyPassword = 'hbwe_password';
   static const _keyAutoLogin = 'hbwe_auto_login';
@@ -21,34 +26,66 @@ class SecureVault {
   static const _keyZq2keStorage = 'hbwe_zq2ke_storage';
   static const _keyLastAutoReloginDate = 'hbwe_last_auto_relogin_date_v1';
 
-  final FlutterSecureStorage _secureStorage;
+  final MethodChannel _channel;
 
-  SecureVault({FlutterSecureStorage? storage})
-      : _secureStorage = storage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(),
-              iOptions: IOSOptions(
-                accessibility: KeychainAccessibility.first_unlock,
-              ),
-            );
+  const SecureVault({MethodChannel? channel})
+      : _channel = channel ?? _vaultChannel;
+
+  Future<void> _secureWrite(String key, String value) async {
+    try {
+      await _channel.invokeMethod<bool>('write', {'key': key, 'value': value});
+    } catch (_) {}
+  }
+
+  Future<String?> _secureRead(String key) async {
+    try {
+      return await _channel.invokeMethod<String>('read', {'key': key});
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, String?>> _secureReadMany(List<String> keys) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'readMany',
+        {'keys': keys},
+      );
+      if (raw is Map) {
+        return {
+          for (final entry in raw.entries)
+            entry.key.toString(): entry.value?.toString(),
+        };
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  Future<void> _secureDelete(String key) async {
+    try {
+      await _channel.invokeMethod<bool>('delete', {'key': key});
+    } catch (_) {}
+  }
 
   Future<void> saveCredentials(SavedCredentials creds) async {
-    await _secureStorage.write(key: _keyStudentId, value: creds.studentId.trim());
-    await _secureStorage.write(key: _keyPassword, value: creds.password);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyAutoLogin, creds.autoLogin);
+    await Future.wait<void>([
+      _secureWrite(_keyStudentId, creds.studentId.trim()),
+      _secureWrite(_keyPassword, creds.password),
+      setAutoLogin(creds.autoLogin),
+    ]);
   }
 
   Future<SavedCredentials?> loadCredentials() async {
     try {
+      // Single batched Keystore IPC + SharedPreferences in parallel for fast cold start.
       final results = await Future.wait<dynamic>([
-        _secureStorage.read(key: _keyStudentId),
-        _secureStorage.read(key: _keyPassword),
+        _secureReadMany(const [_keyStudentId, _keyPassword]),
         SharedPreferences.getInstance(),
       ]);
-      final studentId = results[0] as String?;
-      final password = results[1] as String?;
-      final prefs = results[2] as SharedPreferences;
+      final map = results[0] as Map<String, String?>;
+      final prefs = results[1] as SharedPreferences;
+      final studentId = map[_keyStudentId];
+      final password = map[_keyPassword];
       final autoLogin = prefs.getBool(_keyAutoLogin) ?? true;
       if (studentId == null ||
           studentId.trim().isEmpty ||
@@ -67,8 +104,10 @@ class SecureVault {
   }
 
   Future<void> clearCredentials() async {
-    await _secureStorage.delete(key: _keyStudentId);
-    await _secureStorage.delete(key: _keyPassword);
+    await Future.wait<void>([
+      _secureDelete(_keyStudentId),
+      _secureDelete(_keyPassword),
+    ]);
   }
 
   Future<void> setAutoLogin(bool enabled) async {
@@ -211,16 +250,15 @@ class SecureVault {
     required String token,
     required Map<String, dynamic> localStorage,
   }) async {
-    await _secureStorage.write(key: _keyZq2keToken, value: token);
-    await _secureStorage.write(
-      key: _keyZq2keStorage,
-      value: jsonEncode(localStorage),
-    );
+    await Future.wait<void>([
+      _secureWrite(_keyZq2keToken, token),
+      _secureWrite(_keyZq2keStorage, jsonEncode(localStorage)),
+    ]);
   }
 
   Future<String?> loadZq2keToken() async {
     try {
-      final t = await _secureStorage.read(key: _keyZq2keToken);
+      final t = await _secureRead(_keyZq2keToken);
       return (t != null && t.trim().isNotEmpty) ? t.trim() : null;
     } catch (_) {
       return null;
@@ -229,7 +267,7 @@ class SecureVault {
 
   Future<Map<String, dynamic>> loadZq2keStorage() async {
     try {
-      final raw = await _secureStorage.read(key: _keyZq2keStorage);
+      final raw = await _secureRead(_keyZq2keStorage);
       if (raw == null || raw.isEmpty) return const {};
       return Map<String, dynamic>.from(jsonDecode(raw) as Map);
     } catch (_) {
@@ -238,7 +276,9 @@ class SecureVault {
   }
 
   Future<void> clearZq2keSession() async {
-    await _secureStorage.delete(key: _keyZq2keToken);
-    await _secureStorage.delete(key: _keyZq2keStorage);
+    await Future.wait<void>([
+      _secureDelete(_keyZq2keToken),
+      _secureDelete(_keyZq2keStorage),
+    ]);
   }
 }

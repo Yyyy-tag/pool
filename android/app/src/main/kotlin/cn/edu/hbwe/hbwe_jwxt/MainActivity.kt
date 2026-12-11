@@ -20,6 +20,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -28,7 +31,12 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.KeyStore
 import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
     private val oiiaLock = Any()
@@ -218,6 +226,115 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.hbwe.shuichi/vault"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "write" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    val value = call.argument<String>("value") ?: ""
+                    if (key.isBlank()) {
+                        result.success(false)
+                    } else {
+                        result.success(vaultWrite(key, value))
+                    }
+                }
+                "read" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    result.success(if (key.isBlank()) null else vaultRead(key))
+                }
+                "readMany" -> {
+                    val keys = call.argument<List<String>>("keys") ?: emptyList()
+                    val out = HashMap<String, String?>(keys.size)
+                    for (k in keys) {
+                        out[k] = if (k.isBlank()) null else vaultRead(k)
+                    }
+                    result.success(out)
+                }
+                "delete" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    if (key.isBlank()) {
+                        result.success(false)
+                    } else {
+                        result.success(vaultDelete(key))
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun getOrCreateVaultSecretKey(): SecretKey {
+        val alias = "shuichi_vault_aes_key_v1"
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = ks.getKey(alias, null) as? SecretKey
+        if (existing != null) return existing
+
+        val keyGen = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGen.init(spec)
+        return keyGen.generateKey()
+    }
+
+    private fun vaultPrefs() =
+        applicationContext.getSharedPreferences("shuichi_secure_vault_v1", Context.MODE_PRIVATE)
+
+    private fun vaultWrite(key: String, plaintext: String): Boolean {
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultSecretKey())
+            val iv = cipher.iv
+            val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + encrypted.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+            val encoded = "v1:" + Base64.encodeToString(combined, Base64.NO_WRAP)
+            vaultPrefs().edit().putString(key, encoded).apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun vaultRead(key: String): String? {
+        return try {
+            val raw = vaultPrefs().getString(key, null) ?: return null
+            if (!raw.startsWith("v1:")) return null
+            val combined = Base64.decode(raw.substring(3), Base64.NO_WRAP)
+            if (combined.size <= 12) return null
+            val iv = combined.copyOfRange(0, 12)
+            val ciphertext = combined.copyOfRange(12, combined.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getOrCreateVaultSecretKey(),
+                GCMParameterSpec(128, iv)
+            )
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun vaultDelete(key: String): Boolean {
+        return try {
+            vaultPrefs().edit().remove(key).apply()
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

@@ -48,8 +48,9 @@ android {
 
     packaging {
         jniLibs {
-            // Compress arm64 native .so inside APK (cuts ~20 MB APK down to ~8 MB for direct/in-app downloads)
-            useLegacyPackaging = true
+            // Direct mmap from APK avoids extracting a duplicate 19 MB copy on device storage
+            // (~20 MB installed footprint instead of ~29 MB) and speeds up cold start.
+            useLegacyPackaging = false
             excludes += listOf(
                 "lib/x86/**",
                 "lib/x86_64/**",

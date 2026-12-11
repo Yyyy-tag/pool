@@ -6,9 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hbwe_jwxt/core/app_theme.dart';
 import 'package:hbwe_jwxt/core/constants.dart';
-import 'package:hbwe_jwxt/models/hub_models.dart';
+import 'package:hbwe_jwxt/models/models.dart';
 import 'package:hbwe_jwxt/services/app_update_service.dart';
 import 'package:hbwe_jwxt/services/hub_cloud_service.dart';
+import 'package:hbwe_jwxt/services/secure_vault.dart';
 import 'package:hbwe_jwxt/state/app_controller.dart';
 import 'package:hbwe_jwxt/ui/screens/login_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/main_shell.dart';
@@ -671,6 +672,52 @@ void main() {
 
     ShuichiToast.dismiss();
     await tester.pump();
+  });
+
+  test('SecureVault round-trips credentials via native Android Keystore channel',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = <String, String>{};
+    const vaultChannel = MethodChannel('cn.edu.hbwe.shuichi/vault');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(vaultChannel, (call) async {
+      final args = call.arguments as Map?;
+      switch (call.method) {
+        case 'write':
+          store['${args?['key']}'] = '${args?['value']}';
+          return true;
+        case 'read':
+          return store['${args?['key']}'];
+        case 'readMany':
+          final keys = (args?['keys'] as List?) ?? const [];
+          return {for (final k in keys) '$k': store['$k']};
+        case 'delete':
+          store.remove('${args?['key']}');
+          return true;
+        default:
+          return null;
+      }
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(vaultChannel, null);
+    });
+
+    const vault = SecureVault(channel: vaultChannel);
+    await vault.saveCredentials(
+      const SavedCredentials(
+        studentId: '2024010001',
+        password: 'pw_secret_value',
+        autoLogin: true,
+      ),
+    );
+    final loaded = await vault.loadCredentials();
+    expect(loaded?.studentId, '2024010001');
+    expect(loaded?.password, 'pw_secret_value');
+    expect(loaded?.autoLogin, isTrue);
+
+    await vault.clearCredentials();
+    expect(await vault.loadCredentials(), isNull);
   });
 }
 

@@ -246,7 +246,16 @@ String _buildNotes({
   };
   final seen = <String>{};
 
-  for (final rec in rawLog.split('\x1e')) {
+  // If the tip commit on the release tag provides an explicit `[release-summary]`
+  // block, prefer it as the authoritative summary for this release tag (avoids
+  // repeating superseded intermediate commit bullets when re-tagging).
+  final tipBody = _runGit(['log', '-1', '--pretty=format:%b', tag]);
+  final summaryIdx = tipBody.indexOf('[release-summary]');
+  final List<String> records = summaryIdx >= 0
+      ? ['release($tag):\x1f${tipBody.substring(summaryIdx + '[release-summary]'.length).trim()}']
+      : rawLog.split('\x1e');
+
+  for (final rec in records) {
     final trimmed = rec.trim();
     if (trimmed.isEmpty) continue;
     final sepIdx = trimmed.indexOf('\x1f');

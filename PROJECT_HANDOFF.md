@@ -6,7 +6,7 @@
 > - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`（**协作约定**：每次修改先本地验证与构建，经用户明确确认后再推送 GitHub 与发版）
 > - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、用户总量展示与设备明细清理、近半年日活热力图、可视化全局设置与一键镜像检测）
 > - **工程目录**：`D:\Gemini workplace\hbwe_jwxt`
-> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.23.apk`（`arm64-v8a` + 原生 `.so` DEFLATE 压缩 + 非 arm64 ABI 裁剪 + R8 代码/资源压缩 + 符号剥离 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
+> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.23.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM 替代 `flutter_secure_storage`/JNI/Tink + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
 > - **设计原图**：`D:\Gemini workplace\hbwe_jwxt\design_assets\`
 > - **彩蛋源素材**：`D:\Gemini workplace\oiia_cat_loop\oiia_cat_loop_transparent.webm`（当前启用原版正常实现：`assets/easter_egg/oiia_loop.ogg` + `MediaPlayer` + 84 帧 `Ticker`；无限旋转版音频归档于 `D:\Gemini workplace\oiia_cat_loop\oiia_spin_loop.wav`）
 
