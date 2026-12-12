@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../liquid_glass/liquid_glass.dart';
+
 const _refreshHapticChannel = MethodChannel('cn.edu.hbwe.shuichi/oiia');
 
 /// Coordinates active pull-to-refresh overlays with [SyncStatusBar] so
@@ -130,7 +132,6 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
   double _visualPull = 0.0;
   _RefreshStage _stage = _RefreshStage.idle;
   bool _ownsCoordinator = false;
-  bool _retractingAfterDone = false;
 
   bool get _isBusy =>
       _stage == _RefreshStage.refreshing || _stage == _RefreshStage.done;
@@ -140,7 +141,7 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
     super.initState();
     _settleCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 240),
     )
       ..addListener(() {
         final anim = _settleAnim;
@@ -153,7 +154,6 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
             _visualPull <= 0.5 &&
             _stage != _RefreshStage.refreshing &&
             !_lock.engaged) {
-          _retractingAfterDone = false;
           if (_stage != _RefreshStage.idle && mounted) {
             setState(() => _stage = _RefreshStage.idle);
           } else {
@@ -320,10 +320,10 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
 
   Future<void> _triggerRefresh() async {
     _doneHoldTimer?.cancel();
-    _retractingAfterDone = false;
     _claimCoordinator();
     setState(() => _stage = _RefreshStage.refreshing);
-    _animatePullTo(_refreshDockPull, ms: 160, curve: Curves.easeOutCubic);
+    // Smoothly glide from over-pulled position down to exact resting dock height (zero snap!)
+    _animatePullTo(_refreshDockPull, ms: 220, curve: Curves.easeOutCubic);
 
     try {
       await Future.wait<void>([
@@ -342,8 +342,7 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
     setState(() => _stage = _RefreshStage.done);
     _doneHoldTimer = Timer(const Duration(milliseconds: 780), () {
       if (!mounted) return;
-      _retractingAfterDone = true;
-      _animatePullTo(0.0, ms: 260, curve: Curves.easeInCubic);
+      _animatePullTo(0.0, ms: 320, curve: Curves.easeInOutCubic);
     });
   }
 
@@ -354,49 +353,37 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
     final isArmed = _stage == _RefreshStage.armed;
     final isRefreshing = _stage == _RefreshStage.refreshing;
     final isDone = _stage == _RefreshStage.done;
-    final showPill = isRefreshing || _visualPull > 1.5;
+    final showPill = isRefreshing || _visualPull > 0.8;
 
-    final double pillTop;
-    if (isRefreshing || (isDone && !_retractingAfterDone)) {
-      pillTop = widget.topOffset;
-    } else {
-      final extra = math.max(0.0, _visualPull - _triggerDistance) * 0.25;
-      pillTop = _lerp(-46.0, widget.topOffset, progress) + extra;
-    }
+    // Single continuous vertical track following finger & settle cleanly
+    final extra = math.max(0.0, _visualPull - _triggerDistance) * 0.22;
+    final pillTop = _lerp(-60.0, widget.topOffset, progress) + extra;
 
-    final double opacity;
-    if (isRefreshing || (isDone && !_retractingAfterDone)) {
-      opacity = 1.0;
-    } else if (_retractingAfterDone) {
-      opacity = progress.clamp(0.0, 1.0);
-    } else {
-      opacity = (progress * 1.4).clamp(0.0, 1.0);
-    }
-
-    final Color bgColor;
-    final Color borderColor;
-    final Color fgColor;
+    // Pure single-surface Liquid Glass capsule matching reference screenshot
+    final Color targetCoreColor;
+    final double targetCoreOpacity;
+    final Color targetFgColor;
     final String label;
 
     if (isDone) {
-      bgColor = const Color(0xFFECFDF5);
-      borderColor = const Color(0xFF86EFAC);
-      fgColor = const Color(0xFF15803D);
+      targetCoreColor = const Color(0xFF16A34A);
+      targetCoreOpacity = 0.72;
+      targetFgColor = Colors.white;
       label = '已同步';
     } else if (isRefreshing) {
-      bgColor = primary;
-      borderColor = primary;
-      fgColor = Colors.white;
+      targetCoreColor = primary;
+      targetCoreOpacity = 0.72;
+      targetFgColor = Colors.white;
       label = '正在同步...';
     } else if (isArmed) {
-      bgColor = primary;
-      borderColor = primary;
-      fgColor = Colors.white;
+      targetCoreColor = primary;
+      targetCoreOpacity = 0.72;
+      targetFgColor = Colors.white;
       label = '松手刷新';
     } else {
-      bgColor = Colors.white;
-      borderColor = primary.withValues(alpha: 0.24);
-      fgColor = Colors.black87;
+      targetCoreColor = Colors.white;
+      targetCoreOpacity = 0.74;
+      targetFgColor = const Color(0xFF0F172A);
       label = '下拉刷新';
     }
 
@@ -428,100 +415,101 @@ class _ShuichiRefreshWrapperState extends State<ShuichiRefreshWrapper>
                   left: 0,
                   right: 0,
                   child: IgnorePointer(
-                    child: Opacity(
-                      opacity: opacity,
-                      child: Center(
-                        child: AnimatedScale(
-                          scale: isArmed ? 1.05 : 1.0,
-                          duration: const Duration(milliseconds: 140),
-                          curve: Curves.easeOutBack,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            curve: Curves.easeOutCubic,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 15,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: bgColor,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(color: borderColor, width: 1.2),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: (isDone
-                                          ? const Color(0xFF15803D)
-                                          : (isArmed || isRefreshing)
-                                              ? primary
-                                              : Colors.black)
-                                      .withValues(alpha: 0.16),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (isDone)
-                                  Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 16,
-                                    color: fgColor,
-                                  )
-                                else if (isRefreshing)
-                                  const SizedBox(
-                                    width: 15,
-                                    height: 15,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                else
-                                  SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        CircularProgressIndicator(
-                                          value: progress,
-                                          strokeWidth: 2.3,
-                                          backgroundColor: isArmed
-                                              ? Colors.white
-                                                  .withValues(alpha: 0.25)
-                                              : primary.withValues(alpha: 0.15),
-                                          valueColor: AlwaysStoppedAnimation(
-                                            isArmed ? Colors.white : primary,
-                                          ),
-                                        ),
-                                        AnimatedRotation(
-                                          turns: isArmed ? 0.5 : 0.0,
-                                          duration:
-                                              const Duration(milliseconds: 140),
-                                          child: Icon(
-                                            Icons.arrow_downward_rounded,
-                                            size: 12.5,
-                                            color:
-                                                isArmed ? Colors.white : primary,
-                                          ),
-                                        ),
-                                      ],
+                    child: Center(
+                      // Elastic threshold bloom via layout padding + inner contentScale
+                      // (NEVER wraps ImageFilter.shader in Transform.scale -> plush spring
+                      // overshoot detent with 0.0px Impeller UV shift!)
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: isArmed ? 1.0 : 0.0),
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutBack,
+                        builder: (_, bloom, _) {
+                          final b = bloom.clamp(-0.12, 1.35);
+                          final bUnit = b.clamp(0.0, 1.0);
+
+                          final Color liveCore;
+                          final Color liveFg;
+                          final Widget liveLeading;
+
+                          if (isDone) {
+                            liveCore = targetCoreColor;
+                            liveFg = targetFgColor;
+                            liveLeading = const Icon(
+                              Icons.check_circle_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            );
+                          } else if (isRefreshing) {
+                            liveCore = targetCoreColor;
+                            liveFg = targetFgColor;
+                            liveLeading = const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
+                              ),
+                            );
+                          } else {
+                            // Smoothly blend frosted white -> luminous primary glass on detent!
+                            liveCore =
+                                Color.lerp(Colors.white, primary, bUnit)!;
+                            liveFg = Color.lerp(
+                              const Color(0xFF0F172A),
+                              Colors.white,
+                              bUnit,
+                            )!;
+                            final ringColor =
+                                Color.lerp(primary, Colors.white, bUnit)!;
+                            final ringBg = Color.lerp(
+                              primary.withValues(alpha: 0.14),
+                              Colors.white.withValues(alpha: 0.25),
+                              bUnit,
+                            )!;
+                            liveLeading = SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  CircularProgressIndicator(
+                                    value: progress,
+                                    strokeWidth: 2.3,
+                                    backgroundColor: ringBg,
+                                    valueColor:
+                                        AlwaysStoppedAnimation(ringColor),
+                                  ),
+                                  AnimatedRotation(
+                                    key: const ValueKey('refresh_pull_arrow'),
+                                    turns: isArmed ? 0.5 : 0.0,
+                                    duration:
+                                        const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutBack,
+                                    child: Icon(
+                                      Icons.arrow_downward_rounded,
+                                      size: 12.5,
+                                      color: ringColor,
                                     ),
                                   ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  label,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: fgColor,
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
+                            );
+                          }
+
+                          return LiquidJellyPill(
+                            coreColor: liveCore,
+                            coreOpacity: targetCoreOpacity,
+                            foregroundColor: liveFg,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: (16.0 + 4.8 * b).clamp(12.0, 26.0),
+                              vertical: (9.0 + 2.2 * b).clamp(7.0, 14.0),
                             ),
-                          ),
-                        ),
+                            contentScale: (1.0 + 0.065 * b).clamp(0.96, 1.12),
+                            leading: liveLeading,
+                            label: label,
+                            repaint: _settleCtrl,
+                          );
+                        },
                       ),
                     ),
                   ),

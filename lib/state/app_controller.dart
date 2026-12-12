@@ -1126,6 +1126,68 @@ class AppController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static const List<List<int>> _roomProbeBlocks = [
+    [1, 2],
+    [3, 4],
+    [5],
+    [6, 7],
+    [8, 9],
+    [10, 11],
+  ];
+
+  final Map<String, Future<RoomScheduleData>> _inFlightRoomSchedules = {};
+
+  bool _matchesRoom(EmptyRoomItem a, EmptyRoomItem b) =>
+      (a.roomId.isNotEmpty && a.roomId == b.roomId) ||
+      (a.roomCode.isNotEmpty && a.roomCode == b.roomCode) ||
+      a.roomName == b.roomName;
+
+  /// Synthesizes a room's day occupancy synchronously (0ms!) if all 6 period
+  /// blocks are already hot in L1 empty-rooms cache.
+  RoomScheduleData? _synthesizeRoomScheduleFromL1({
+    required EmptyRoomItem room,
+    required AcademicTerm term,
+    required int week,
+    required int dayOfWeek,
+  }) {
+    final occupied = <RoomScheduleEntry>[];
+    for (final block in _roomProbeBlocks) {
+      final slotKey = EmptyRoomQuery(
+        xnm: term.xnm,
+        xqm: term.xqm,
+        week: week,
+        dayOfWeek: dayOfWeek,
+        periods: block.toSet(),
+      ).cacheKey;
+      final hit = cache.peekEmptyRoomsCache(slotKey);
+      if (hit == null) return null;
+      final isFree = hit.rooms.any((r) => _matchesRoom(room, r));
+      if (!isFree) {
+        occupied.add(
+          RoomScheduleEntry(
+            dayOfWeek: dayOfWeek,
+            startPeriod: block.first,
+            endPeriod: block.last,
+            courseName: '有课 / 已占用',
+            weeksText: '第$week周',
+            weeks: {week},
+            isStatusOnly: true,
+          ),
+        );
+      }
+    }
+    return RoomScheduleData(
+      roomKey: room.roomId.isNotEmpty ? room.roomId : room.roomCode,
+      roomName: room.roomName,
+      xnm: term.xnm,
+      xqm: term.xqm,
+      week: week,
+      entries: occupied,
+      isOccupancyProbe: true,
+      syncedAt: DateTime.now(),
+    );
+  }
+
   /// Synchronous L1 memory cache peek for instant zero-jank room detail sheet open.
   RoomScheduleData? peekRoomSchedule({
     required EmptyRoomItem room,
@@ -1138,16 +1200,27 @@ class AppController extends ChangeNotifier {
     final roomId = room.roomId.isNotEmpty ? room.roomId : room.roomCode;
     final scope = fullWeek ? 'all' : 'd$dayOfWeek';
     final cacheKey = '${term.xnm}_${term.xqm}_w${week}_${scope}_$roomId';
-    return cache.peekRoomSchedule(cacheKey) ??
+    final direct = cache.peekRoomSchedule(cacheKey) ??
         (!fullWeek
             ? cache.peekRoomSchedule(
                 '${term.xnm}_${term.xqm}_w${week}_all_$roomId',
               )
             : null);
+    if (direct != null) return direct;
+    if (!fullWeek) {
+      return _synthesizeRoomScheduleFromL1(
+        room: room,
+        term: term,
+        week: week,
+        dayOfWeek: dayOfWeek,
+      );
+    }
+    return null;
   }
 
-  /// Loads a classroom's Venue Timetable (场地课表), using local cache first
-  /// unless [forceRefresh] is true.
+  /// Loads a classroom's Venue Timetable (场地课表), matching empty-room switch
+  /// speed via L1/L2 cache synthesis, single-flight deduplication, and skipping
+  /// already-cached period blocks.
   Future<RoomScheduleData> loadRoomSchedule({
     required EmptyRoomItem room,
     required int week,
@@ -1180,18 +1253,113 @@ class AppController extends ChangeNotifier {
         );
         if (fullCached != null) return fullCached;
       }
+
+      // Join any identical in-flight prefetch/load instead of firing duplicate HTTP calls
+      final pending = _inFlightRoomSchedules[cacheKey];
+      if (pending != null) return pending;
     }
 
-    final data = await client.fetchRoomSchedule(
-      room: room,
-      xnm: term.xnm,
-      xqm: term.xqm,
-      week: week,
-      dayOfWeek: dayOfWeek,
-      fullWeek: fullWeek,
-    );
-    await cache.saveRoomSchedule(cacheKey, data);
-    return data;
+    Future<RoomScheduleData> run() async {
+      // Reuse any empty-room period blocks already in L1/L2 disk cache so we
+      // only send HTTP probes for truly missing blocks (0–5 instead of 6!).
+      Map<String, bool>? knownBlockFree;
+      if (!forceRefresh && !fullWeek) {
+        final map = <String, bool>{};
+        for (final block in _roomProbeBlocks) {
+          final slotKey = EmptyRoomQuery(
+            xnm: term.xnm,
+            xqm: term.xqm,
+            week: week,
+            dayOfWeek: dayOfWeek,
+            periods: block.toSet(),
+          ).cacheKey;
+          final hit = cache.peekEmptyRoomsCache(slotKey) ??
+              await cache.loadEmptyRoomsCache(slotKey);
+          if (hit != null) {
+            map['${dayOfWeek}_${block.join(',')}'] =
+                hit.rooms.any((r) => _matchesRoom(room, r));
+          }
+        }
+        if (map.isNotEmpty) {
+          knownBlockFree = map;
+        }
+        // All 6 period blocks already cached -> instant 0-network synthesis!
+        if (map.length == _roomProbeBlocks.length) {
+          final occupied = <RoomScheduleEntry>[];
+          for (final block in _roomProbeBlocks) {
+            final isFree = map['${dayOfWeek}_${block.join(',')}'] ?? true;
+            if (!isFree) {
+              occupied.add(
+                RoomScheduleEntry(
+                  dayOfWeek: dayOfWeek,
+                  startPeriod: block.first,
+                  endPeriod: block.last,
+                  courseName: '有课 / 已占用',
+                  weeksText: '第$week周',
+                  weeks: {week},
+                  isStatusOnly: true,
+                ),
+              );
+            }
+          }
+          final synthesized = RoomScheduleData(
+            roomKey: roomId,
+            roomName: room.roomName,
+            xnm: term.xnm,
+            xqm: term.xqm,
+            week: week,
+            entries: occupied,
+            isOccupancyProbe: true,
+            syncedAt: DateTime.now(),
+          );
+          await cache.saveRoomSchedule(cacheKey, synthesized);
+          return synthesized;
+        }
+      }
+
+      final data = await client.fetchRoomSchedule(
+        room: room,
+        xnm: term.xnm,
+        xqm: term.xqm,
+        week: week,
+        dayOfWeek: dayOfWeek,
+        fullWeek: fullWeek,
+        knownBlockFree: knownBlockFree,
+      );
+      await cache.saveRoomSchedule(cacheKey, data);
+      return data;
+    }
+
+    final future = run();
+    _inFlightRoomSchedules[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightRoomSchedules[cacheKey], future)) {
+        _inFlightRoomSchedules.remove(cacheKey);
+      }
+    }
+  }
+
+  /// Gently prefetches a room's adjacent weekday schedule so tapping days in
+  /// [RoomDetailSheet] feels instantaneous.
+  Future<void> prefetchRoomSchedule({
+    required EmptyRoomItem room,
+    required int week,
+    required int dayOfWeek,
+  }) async {
+    if (_disposed || _isDemoMode) return;
+    if (peekRoomSchedule(room: room, week: week, dayOfWeek: dayOfWeek) != null) {
+      return;
+    }
+    try {
+      await loadRoomSchedule(
+        room: room,
+        week: week,
+        dayOfWeek: dayOfWeek,
+        forceRefresh: false,
+      );
+    } catch (_) {}
   }
 
   /// Ensures the campus-wide classroom catalog (ALL rooms) is populated for search.

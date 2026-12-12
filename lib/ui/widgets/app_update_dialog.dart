@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../models/hub_models.dart';
 import '../../services/app_update_service.dart';
+import '../liquid_glass/liquid_glass.dart';
 
 enum _UpdatePhase {
   idle,
@@ -238,8 +239,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
 
     return PopScope(
       canPop: canPopDialog,
-      child: AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: LiquidDialogContainer(
         title: Row(
           children: [
             const Expanded(

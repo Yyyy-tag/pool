@@ -178,6 +178,11 @@ class JwxtClient {
 
   DiscoveredEndpoints _endpoints = const DiscoveredEndpoints();
 
+  /// Session-scoped discovery cache for Zhengfang Tier-1 venue timetable APIs so
+  /// classroom detail loads never waste 3–4 sequential 404 roundtrips per tap.
+  String? _verifiedVenueSchedulePath;
+  bool _tier1VenueApiUnsupported = false;
+
   /// Single-flight lock so concurrent API calls share one silent re-login.
   Completer<bool>? _reloginCompleter;
 
@@ -1179,6 +1184,12 @@ class JwxtClient {
   /// - Tier 2: Guaranteed fallback via `cdjy_cxKxcdlb.html` filtered to this
   ///   exact room across the 6 HBWE period blocks (`1-2`, `3-4`, `5`, `6-7`,
   ///   `8-9`, `10-11`) for [dayOfWeek] (or all 7 days when [fullWeek] = true).
+  /// Fetches a classroom's Venue Timetable (场地课表) for [week].
+  /// Fast-path strategy:
+  /// - Caches Tier-1 API support per session so unsupported HBWE endpoints are
+  ///   NEVER probed sequentially on every classroom tap (saves 2–4s per tap!).
+  /// - Reuses [knownBlockFree] from already-cached empty-room queries (0ms!) and
+  ///   only probes missing period blocks in parallel with compact payloads.
   Future<RoomScheduleData> fetchRoomSchedule({
     required EmptyRoomItem room,
     required String xnm,
@@ -1186,19 +1197,19 @@ class JwxtClient {
     required int week,
     required int dayOfWeek,
     bool fullWeek = false,
+    Map<String, bool>? knownBlockFree,
   }) {
     return _withAutoRelogin(() async {
-      final scheduleGnmkdm = _endpoints.roomScheduleGnmkdm;
-      final candidatePaths = <String>[
-        if (_endpoints.roomSchedulePath.isNotEmpty)
-          '${_endpoints.roomSchedulePath}?doType=query&gnmkdm=$scheduleGnmkdm',
-        '/cdjy/cdjy_cxCdkb.html?gnmkdm=$scheduleGnmkdm',
-        '/kbcx/cdkb_cxCdKb.html?gnmkdm=$scheduleGnmkdm',
-        '/kbcx/jxcdkb_cxJxcdkb.html?gnmkdm=$scheduleGnmkdm',
+      const blocks = [
+        [1, 2],
+        [3, 4],
+        [5],
+        [6, 7],
+        [8, 9],
+        [10, 11],
       ];
 
-      // Tier 1: Try direct Zhengfang venue timetable JSON APIs
-      for (final path in candidatePaths) {
+      Future<RoomScheduleData?> tryTier1Path(String path) async {
         try {
           final res = await _dio.post<String>(
             path,
@@ -1213,133 +1224,163 @@ class JwxtClient {
             options: Options(
               contentType: Headers.formUrlEncodedContentType,
               responseType: ResponseType.plain,
+              receiveTimeout: const Duration(milliseconds: 2500),
               validateStatus: (s) => s != null && s < 500,
             ),
           );
-          if (res.statusCode != 200) continue;
+          if (res.statusCode != 200) return null;
           _checkResponseAuth(res);
           final body = res.data ?? '';
-          if (!body.trimLeft().startsWith('{')) continue;
+          if (!body.trimLeft().startsWith('{')) return null;
           final map = _decodeJsonMap(body);
           final entries = JwxtParser.parseRoomScheduleJson(map);
-          if (entries.isNotEmpty) {
-            _log('VENUE', '已抓取场地课表 (${room.roomName}): ${entries.length} 条排课');
-            return RoomScheduleData(
-              roomKey: room.roomId.isNotEmpty ? room.roomId : room.roomCode,
-              roomName: room.roomName,
-              xnm: xnm,
-              xqm: xqm,
-              week: week,
-              entries: entries,
-              isOccupancyProbe: false,
-              syncedAt: DateTime.now(),
-            );
-          }
+          if (entries.isEmpty) return null;
+          _verifiedVenueSchedulePath = path;
+          _log('VENUE', '已抓取场地课表 (${room.roomName}): ${entries.length} 条排课');
+          return RoomScheduleData(
+            roomKey: room.roomId.isNotEmpty ? room.roomId : room.roomCode,
+            roomName: room.roomName,
+            xnm: xnm,
+            xqm: xqm,
+            week: week,
+            entries: entries,
+            isOccupancyProbe: false,
+            syncedAt: DateTime.now(),
+          );
         } on SessionExpiredException {
           rethrow;
         } on CasRedirectException {
           rethrow;
         } catch (_) {
-          continue;
+          return null;
         }
       }
 
-      // Tier 2: Guaranteed live occupancy probe using cdjy_cxKxcdlb.html filtered to this room!
-      final gnmkdm = _endpoints.emptyRoomGnmkdm;
-      final zcdMask = ZhengfangBitmask.weeksToBitmask([week]);
-      final targetDays = fullWeek ? [1, 2, 3, 4, 5, 6, 7] : [dayOfWeek];
-      const blocks = [
-        [1, 2],
-        [3, 4],
-        [5],
-        [6, 7],
-        [8, 9],
-        [10, 11],
-      ];
+      // Fast path if Tier-1 venue timetable API was already confirmed working
+      if (_verifiedVenueSchedulePath != null) {
+        final direct = await tryTier1Path(_verifiedVenueSchedulePath!);
+        if (direct != null) return direct;
+      }
 
-      _log(
-        'VENUE',
-        '正在探测场地占用表 (${room.roomName}, 第$week周, ${fullWeek ? "全周" : "周$dayOfWeek"})...',
-      );
+      Future<RoomScheduleData> runTier2Probe() async {
+        final gnmkdm = _endpoints.emptyRoomGnmkdm;
+        final zcdMask = ZhengfangBitmask.weeksToBitmask([week]);
+        final targetDays = fullWeek ? [1, 2, 3, 4, 5, 6, 7] : [dayOfWeek];
 
-      final occupied = <RoomScheduleEntry>[];
-      for (final d in targetDays) {
-        final checks = await Future.wait(blocks.map((block) async {
-          final jcdMask = ZhengfangBitmask.periodsToBitmask(block);
-          final res = await _dio.post<String>(
-            '${JwxtConstants.emptyRoomApiPath}?doType=query&gnmkdm=$gnmkdm',
-            data: {
-              'fwzt': 'cx',
-              'xqh_id': '',
-              'xnm': xnm,
-              'xqm': xqm,
-              'cdlb_id': '',
-              'cdejlb_id': '',
-              'qszws': '',
-              'jszws': '',
-              'cdmc': room.roomName,
-              'lh': '',
-              'jyfs': '0',
-              'cdjylx': '',
-              'zcd': '$zcdMask',
-              'xqj': '$d',
-              'jcd': '$jcdMask',
-              '_search': 'false',
-              'nd': '${DateTime.now().millisecondsSinceEpoch}',
-              'queryModel.showCount': '30',
-              'queryModel.currentPage': '1',
-              'queryModel.sortName': 'cdbh',
-              'queryModel.sortOrder': 'asc',
-              'time': '1',
-            },
-            options: Options(
-              contentType: Headers.formUrlEncodedContentType,
-              responseType: ResponseType.plain,
-              headers: {
-                'Referer':
-                    '$_baseUrl${JwxtConstants.emptyRoomIndexPath}?gnmkdm=$gnmkdm&layout=default',
+        _log(
+          'VENUE',
+          '极速探测场地占用表 (${room.roomName}, 第$week周, ${fullWeek ? "全周" : "周$dayOfWeek"})...',
+        );
+
+        final occupied = <RoomScheduleEntry>[];
+        for (final d in targetDays) {
+          final checks = await Future.wait(blocks.map((block) async {
+            final slotTag = '${d}_${block.join(',')}';
+            final known = knownBlockFree?[slotTag];
+            if (known != null) {
+              return (block: block, isFree: known);
+            }
+            final jcdMask = ZhengfangBitmask.periodsToBitmask(block);
+            final res = await _dio.post<String>(
+              '${JwxtConstants.emptyRoomApiPath}?doType=query&gnmkdm=$gnmkdm',
+              data: {
+                'fwzt': 'cx',
+                'xqh_id': '',
+                'xnm': xnm,
+                'xqm': xqm,
+                'cdlb_id': '',
+                'cdejlb_id': '',
+                'qszws': '',
+                'jszws': '',
+                'cdmc': room.roomName,
+                'lh': '',
+                'jyfs': '0',
+                'cdjylx': '',
+                'zcd': '$zcdMask',
+                'xqj': '$d',
+                'jcd': '$jcdMask',
+                '_search': 'false',
+                'nd': '${DateTime.now().millisecondsSinceEpoch}',
+                'queryModel.showCount': '12',
+                'queryModel.currentPage': '1',
+                'queryModel.sortName': 'cdbh',
+                'queryModel.sortOrder': 'asc',
+                'time': '1',
               },
-            ),
-          );
-          _checkResponseAuth(res);
-          final body = res.data ?? '';
-          final map = _decodeJsonMap(body);
-          final found = JwxtParser.parseEmptyRoomsJson(map);
-          final isFree = found.any((r) =>
-              (room.roomId.isNotEmpty && r.roomId == room.roomId) ||
-              r.roomCode == room.roomCode ||
-              r.roomName == room.roomName);
-          return (block: block, isFree: isFree);
-        }));
-
-        for (final check in checks) {
-          if (!check.isFree) {
-            occupied.add(
-              RoomScheduleEntry(
-                dayOfWeek: d,
-                startPeriod: check.block.first,
-                endPeriod: check.block.last,
-                courseName: '有课 / 已占用',
-                weeksText: '第$week周',
-                weeks: {week},
-                isStatusOnly: true,
+              options: Options(
+                contentType: Headers.formUrlEncodedContentType,
+                responseType: ResponseType.plain,
+                headers: {
+                  'Referer':
+                      '$_baseUrl${JwxtConstants.emptyRoomIndexPath}?gnmkdm=$gnmkdm&layout=default',
+                },
               ),
             );
+            _checkResponseAuth(res);
+            final body = res.data ?? '';
+            final map = _decodeJsonMap(body);
+            final found = JwxtParser.parseEmptyRoomsJson(map);
+            final isFree = found.any((r) =>
+                (room.roomId.isNotEmpty && r.roomId == room.roomId) ||
+                r.roomCode == room.roomCode ||
+                r.roomName == room.roomName);
+            return (block: block, isFree: isFree);
+          }));
+
+          for (final check in checks) {
+            if (!check.isFree) {
+              occupied.add(
+                RoomScheduleEntry(
+                  dayOfWeek: d,
+                  startPeriod: check.block.first,
+                  endPeriod: check.block.last,
+                  courseName: '有课 / 已占用',
+                  weeksText: '第$week周',
+                  weeks: {week},
+                  isStatusOnly: true,
+                ),
+              );
+            }
           }
         }
+
+        _log('VENUE', '场地占用表探测完成 (${room.roomName}): 发现 ${occupied.length} 个占用时段');
+        return RoomScheduleData(
+          roomKey: room.roomId.isNotEmpty ? room.roomId : room.roomCode,
+          roomName: room.roomName,
+          xnm: xnm,
+          xqm: xqm,
+          week: week,
+          entries: occupied,
+          isOccupancyProbe: true,
+          syncedAt: DateTime.now(),
+        );
       }
 
-      _log('VENUE', '场地占用表探测完成 (${room.roomName}): 发现 ${occupied.length} 个占用时段');
-      return RoomScheduleData(
-        roomKey: room.roomId.isNotEmpty ? room.roomId : room.roomCode,
-        roomName: room.roomName,
-        xnm: xnm,
-        xqm: xqm,
-        week: week,
-        entries: occupied,
-        isOccupancyProbe: true,
-        syncedAt: DateTime.now(),
-      );
+      // First session call: race Tier-1 discovery IN PARALLEL with Tier-2 so
+      // unsupported Tier-1 routes add ZERO sequential delay!
+      if (!_tier1VenueApiUnsupported && _verifiedVenueSchedulePath == null) {
+        final scheduleGnmkdm = _endpoints.roomScheduleGnmkdm;
+        final candidatePaths = <String>[
+          if (_endpoints.roomSchedulePath.isNotEmpty)
+            '${_endpoints.roomSchedulePath}?doType=query&gnmkdm=$scheduleGnmkdm',
+          '/cdjy/cdjy_cxCdkb.html?gnmkdm=$scheduleGnmkdm',
+          '/kbcx/cdkb_cxCdKb.html?gnmkdm=$scheduleGnmkdm',
+          '/kbcx/jxcdkb_cxJxcdkb.html?gnmkdm=$scheduleGnmkdm',
+        ];
+
+        final tier1Future = Future.wait(candidatePaths.map(tryTier1Path));
+        final tier2Future = runTier2Probe();
+
+        final tier1Results = await tier1Future;
+        for (final hit in tier1Results) {
+          if (hit != null) return hit;
+        }
+        _tier1VenueApiUnsupported = true;
+        return await tier2Future;
+      }
+
+      return runTier2Probe();
     });
   }
 

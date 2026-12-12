@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
+import '../../core/haptics.dart';
+import '../liquid_glass/liquid_glass.dart';
 
 Future<AcademicTerm?> showTermPickerSheet(
   BuildContext context, {
@@ -15,16 +17,12 @@ Future<AcademicTerm?> showTermPickerSheet(
     ...JwxtConstants.availableTerms(enrollmentYear: enrollmentYear),
   ];
 
-  return showModalBottomSheet<AcademicTerm>(
+  return showLiquidBottomSheet<AcademicTerm>(
     context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (context) {
       final primary = Theme.of(context).colorScheme.primary;
       return SafeArea(
+        top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.65,
@@ -37,12 +35,13 @@ Future<AcademicTerm?> showTermPickerSheet(
                 padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
                 child: Text(
                   '选择学期',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800),
                 ),
               ),
               Flexible(
                 child: ListView.separated(
                   shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   itemCount: terms.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
@@ -54,55 +53,70 @@ Future<AcademicTerm?> showTermPickerSheet(
                     final showSubtitle =
                         term.xnm.isNotEmpty && title != term.displayName;
 
-                    return ListTile(
-                      dense: true,
-                      title: Row(
-                        children: [
-                          Text(
-                            title,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight:
-                                  selected ? FontWeight.w800 : FontWeight.w600,
-                              color: selected ? primary : Colors.black87,
-                            ),
-                          ),
-                          if (isCurrentDefault) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 1.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: primary.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '当前',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: primary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      subtitle: showSubtitle
-                          ? Text(
-                              term.displayName,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: Colors.black45,
-                              ),
+                    return Container(
+                      decoration: selected
+                          ? BoxDecoration(
+                              color: primary.withValues(alpha: 0.09),
+                              borderRadius: BorderRadius.circular(14),
                             )
                           : null,
-                      trailing: selected
-                          ? Icon(Icons.check_circle_rounded, color: primary)
-                          : null,
-                      onTap: () => Navigator.of(context).pop(term),
+                      child: ListTile(
+                        dense: true,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        title: Row(
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: selected ? primary : Colors.black87,
+                              ),
+                            ),
+                            if (isCurrentDefault) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '当前',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        subtitle: showSubtitle
+                            ? Text(
+                                term.displayName,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.black45,
+                                ),
+                              )
+                            : null,
+                        trailing: selected
+                            ? Icon(Icons.check_circle_rounded, color: primary)
+                            : null,
+                        onTap: () {
+                          ShuichiHaptics.tick();
+                          Navigator.of(context).pop(term);
+                        },
+                      ),
                     );
                   },
                 ),

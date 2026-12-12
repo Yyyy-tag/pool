@@ -7,6 +7,7 @@ import '../../core/constants.dart';
 import '../../models/hub_models.dart';
 import '../../services/app_update_service.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import 'app_update_dialog.dart';
 import 'shuichi_toast.dart';
 
@@ -37,7 +38,7 @@ Future<void> _openUrlOrCopy(BuildContext context, String url) async {
 
 /// Consistent top-right 「池」 button anchored at the exact same pixel
 /// position across ALL 5 main tabs (课表 / 空教室 / 学业 / 二课 / 我的).
-/// Opens the 水池中心 sheet (GitHub, feedback, update check, diagnostic copy).
+/// Upgraded with Kyant0 interactive Liquid Glass rubber-band press & rim glow.
 class ShuichiHubButton extends StatelessWidget {
   final AppController controller;
 
@@ -58,31 +59,33 @@ class ShuichiHubButton extends StatelessWidget {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                Material(
-                  color: primary.withValues(alpha: 0.09),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => showShuichiHubSheet(context, controller),
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: primary.withValues(alpha: 0.18),
-                          width: 1,
-                        ),
+                LiquidButton(
+                  width: 32,
+                  height: 32,
+                  padding: EdgeInsets.zero,
+                  borderRadius: BorderRadius.circular(11),
+                  useBackdropShader: false,
+                  surfaceColor: primary.withValues(alpha: 0.11),
+                  elevationOpacity: 0.06,
+                  onTap: () => showShuichiHubSheet(context, controller),
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: primary.withValues(alpha: 0.22),
+                        width: 1,
                       ),
-                      child: Text(
-                        '池',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                          color: primary,
-                          height: 1.0,
-                        ),
+                    ),
+                    child: Text(
+                      '池',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: primary,
+                        height: 1.0,
                       ),
                     ),
                   ),
@@ -94,12 +97,19 @@ class ShuichiHubButton extends StatelessWidget {
                     child: IgnorePointer(
                       child: Container(
                         key: const ValueKey('hub_unread_red_dot'),
-                        width: 7,
-                        height: 7,
+                        width: 7.5,
+                        height: 7.5,
                         decoration: BoxDecoration(
                           color: const Color(0xFFE53935),
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.2),
+                          border: Border.all(color: Colors.white, width: 1.3),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFFE53935)
+                                  .withValues(alpha: 0.45),
+                              blurRadius: 4,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -113,7 +123,7 @@ class ShuichiHubButton extends StatelessWidget {
   }
 }
 
-/// Presents the extensible 水池中心 bottom sheet (GitHub / 反馈 / 更新 / 诊断).
+/// Presents the extensible 水池中心 floating Liquid Glass sheet.
 Future<void> showShuichiHubSheet(
   BuildContext context,
   AppController controller,
@@ -121,14 +131,8 @@ Future<void> showShuichiHubSheet(
   controller.setHubSheetOpen(true);
   unawaited(controller.refreshHubOnSheetOpen());
   try {
-    await showModalBottomSheet<void>(
+    await showLiquidBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFFF4F7FB),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (sheetCtx) => _ShuichiHubSheetBody(
         hostContext: context,
         controller: controller,
@@ -162,14 +166,8 @@ class _ShuichiHubSheetBody extends StatelessWidget {
     }
     Navigator.of(sheetCtx).pop();
     if (!hostContext.mounted) return;
-    await showModalBottomSheet<void>(
+    await showLiquidBottomSheet<void>(
       context: hostContext,
-      showDragHandle: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (_) => _HubFeedbackSheet(
         hostContext: hostContext,
         controller: controller,
@@ -252,28 +250,48 @@ class _ShuichiHubSheetBody extends StatelessWidget {
         final checking = controller.checkingUpdate;
 
         return SafeArea(
+          top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 // Header
                 Row(
                   children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: Colors.black.withValues(alpha: 0.06),
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Image.asset(
-                        JwxtConstants.logoAssetPath,
-                        fit: BoxFit.cover,
+                    SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Positioned.fill(
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(11),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF0EA5E9)
+                                          .withValues(alpha: 0.24),
+                                      blurRadius: 12,
+                                      spreadRadius: -1,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Image.asset(
+                            JwxtConstants.logoAssetPath,
+                            width: 44,
+                            height: 44,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.medium,
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -284,7 +302,7 @@ class _ShuichiHubSheetBody extends StatelessWidget {
                           Text(
                             JwxtConstants.appName,
                             style: TextStyle(
-                              fontSize: 17,
+                              fontSize: 17.5,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -301,12 +319,15 @@ class _ShuichiHubSheetBody extends StatelessWidget {
                     ),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 3.5,
+                        horizontal: 10,
+                        vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: primary.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(10),
+                        color: primary.withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: primary.withValues(alpha: 0.18),
+                        ),
                       ),
                       child: Text(
                         'v${JwxtConstants.appVersion}',
@@ -329,7 +350,8 @@ class _ShuichiHubSheetBody extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 14),
-                Card(
+                LiquidGlassCard(
+                  opacity: 0.72,
                   child: Column(
                     children: [
                       ListTile(
@@ -400,67 +422,58 @@ class _AnnouncementCard extends StatelessWidget {
     final accent = announcement.isWarn
         ? const Color(0xFFD97706)
         : Theme.of(context).colorScheme.primary;
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: accent.withValues(alpha: 0.24)),
+    return LiquidGlassCard(
+      borderRadius: BorderRadius.circular(18),
+      borderAccent: accent,
+      opacity: 0.78,
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(
+              announcement.isWarn
+                  ? Icons.campaign_rounded
+                  : Icons.info_outline_rounded,
+              size: 18,
+              color: accent,
+            ),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  announcement.isWarn
-                      ? Icons.campaign_rounded
-                      : Icons.info_outline_rounded,
-                  size: 18,
-                  color: accent,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  announcement.title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      announcement.title,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+                if (announcement.body.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    announcement.body,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      height: 1.35,
                     ),
-                    if (announcement.body.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        announcement.body,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black54,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (onTap != null)
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: Colors.black38,
-                ),
-            ],
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
+          if (onTap != null)
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: Colors.black38,
+            ),
+        ],
       ),
     );
   }
@@ -472,7 +485,7 @@ Future<void> showShuichiUpdateDialog(
   VoidCallback? onDismissed,
   AppUpdateService? updateService,
 }) async {
-  await showDialog<void>(
+  await showLiquidDialog<void>(
     context: context,
     barrierDismissible: !release.forceUpdate,
     builder: (_) => AppUpdateDialog(
@@ -586,8 +599,9 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return SafeArea(
+      top: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
+        padding: EdgeInsets.fromLTRB(18, 2, 18, 16 + bottomInset),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -598,7 +612,8 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
                   const Expanded(
                     child: Text(
                       '问题反馈与建议',
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                      style:
+                          TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                     ),
                   ),
                   TextButton(
@@ -642,7 +657,6 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
                   labelText: '反馈内容',
                   alignLabelWithHint: true,
                   errorText: _contentError,
-                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 8),
@@ -652,23 +666,23 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
                 decoration: const InputDecoration(
                   labelText: '联系方式（选填）',
                   counterText: '',
-                  border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 6),
-              SwitchListTile.adaptive(
+              LiquidSwitchTile(
+                dense: true,
                 contentPadding: EdgeInsets.zero,
                 value: _attachDiagnostics,
                 onChanged: (v) => setState(() => _attachDiagnostics = v),
                 title: const Text(
                   '附带脱敏诊断日志',
-                  style: TextStyle(fontSize: 14),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
-                height: 44,
+                height: 46,
                 child: FilledButton(
                   onPressed: _submitting ? null : _submit,
                   child: _submitting
@@ -680,7 +694,10 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
                             color: Colors.white,
                           ),
                         )
-                      : const Text('提交'),
+                      : const Text(
+                          '提交',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                 ),
               ),
             ],

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'core/app_theme.dart';
 import 'core/constants.dart';
 import 'state/app_controller.dart';
+import 'ui/liquid_glass/liquid_glass.dart';
 import 'ui/screens/login_screen.dart';
 import 'ui/screens/main_shell.dart';
 
@@ -15,6 +16,21 @@ void main() {
   unawaited(
     SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]),
   );
+  // Full-bleed edge-to-edge transparent system bars for floating Liquid Glass chrome
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      statusBarBrightness: Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.dark,
+      systemNavigationBarContrastEnforced: false,
+    ),
+  );
+  // Non-blocking GPU shader warmup for Impeller Liquid Glass optical refraction
+  unawaited(LiquidGlassShaders.warmUp());
   // Keep decoded image RAM bounded so large calendars / CET reports never trigger GC jank
   final imgCache = PaintingBinding.instance.imageCache;
   imgCache.maximumSize = 60;
@@ -102,7 +118,7 @@ class _SplashLoadingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Matches Android launch_background (#F4F7FB) cleanly with zero spinner flash on cold start
+    // Matches Android launch_background cleanly with zero spinner flash on cold start
     return const Scaffold(
       backgroundColor: AppTheme.surfaceBg,
       body: SizedBox.shrink(),

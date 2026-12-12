@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../liquid_glass/liquid_glass.dart';
+
 enum ShuichiToastTone { info, success, warning, error }
 
-/// Sleek, light, top-floating capsule toast rendered on the root [Overlay],
-/// so it stays clearly visible above modal bottom sheets, dialogs, and soft
-/// keyboards without ugly dark full-width SnackBar blocks.
+/// Pure single-surface Liquid Glass capsule toast rendered on the root
+/// [Overlay] — identical in translucent 3D bevel quality to the pull-to-refresh
+/// and sync capsules, with zero transform-animation UV glitches.
 class ShuichiToast {
   static _ToastController? _active;
 
@@ -97,43 +99,23 @@ class _ShuichiToastOverlay extends StatefulWidget {
   State<_ShuichiToastOverlay> createState() => _ShuichiToastOverlayState();
 }
 
-class _ShuichiToastOverlayState extends State<_ShuichiToastOverlay>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _anim;
-  late final Animation<double> _fade;
-  late final Animation<Offset> _slide;
+class _ShuichiToastOverlayState extends State<_ShuichiToastOverlay> {
   Timer? _timer;
   bool _closing = false;
 
   @override
   void initState() {
     super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 210),
-      reverseDuration: const Duration(milliseconds: 150),
-    );
-    _fade = CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic);
-    _slide = Tween<Offset>(
-      begin: const Offset(0, -0.35),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
-
     widget.controller.onForceDismiss = () {
       _timer?.cancel();
     };
-
-    _anim.forward();
     _timer = Timer(widget.duration, _close);
   }
 
-  Future<void> _close() async {
+  void _close() {
     if (_closing || widget.controller.disposed) return;
     _closing = true;
     _timer?.cancel();
-    try {
-      await _anim.reverse();
-    } catch (_) {}
     if (!widget.controller.disposed) {
       widget.onFinished();
     }
@@ -142,7 +124,6 @@ class _ShuichiToastOverlayState extends State<_ShuichiToastOverlay>
   @override
   void dispose() {
     _timer?.cancel();
-    _anim.dispose();
     super.dispose();
   }
 
@@ -172,7 +153,6 @@ class _ShuichiToastOverlayState extends State<_ShuichiToastOverlay>
   Widget build(BuildContext context) {
     final topPad = MediaQuery.paddingOf(context).top;
     final (icon, accent) = _visuals(context);
-    final primary = Theme.of(context).colorScheme.primary;
 
     return Positioned(
       top: topPad + 12,
@@ -182,85 +162,52 @@ class _ShuichiToastOverlayState extends State<_ShuichiToastOverlay>
         ignoring: widget.actionLabel == null,
         child: Align(
           alignment: Alignment.topCenter,
-          child: FadeTransition(
-            opacity: _fade,
-            child: SlideTransition(
-              position: _slide,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: Material(
-                  color: Colors.transparent,
-                  child: Container(
-                    padding: EdgeInsets.fromLTRB(
-                      13,
-                      10,
-                      widget.actionLabel != null ? 8 : 14,
-                      10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFAFFFFFF),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: accent.withValues(alpha: 0.18),
-                        width: 1,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.09),
-                          blurRadius: 20,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(icon, size: 18, color: accent),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            widget.message,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
-                              height: 1.3,
-                            ),
-                          ),
-                        ),
-                        if (widget.actionLabel != null &&
-                            widget.onAction != null) ...[
-                          const SizedBox(width: 6),
-                          TextButton(
-                            onPressed: () {
-                              final cb = widget.onAction;
-                              _close();
-                              cb?.call();
-                            },
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              foregroundColor: primary,
-                              textStyle: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            child: Text(widget.actionLabel!),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+          child: LiquidJellyPill(
+            coreColor: accent,
+            coreOpacity: 0.72,
+            foregroundColor: Colors.white,
+            padding: EdgeInsets.fromLTRB(
+              15,
+              9.5,
+              widget.actionLabel != null ? 10 : 16,
+              9.5,
             ),
+            leading: Icon(
+              icon,
+              size: 17,
+              color: Colors.white,
+            ),
+            label: widget.message,
+            trailing: (widget.actionLabel != null && widget.onAction != null)
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: GestureDetector(
+                      onTap: () {
+                        final cb = widget.onAction;
+                        _close();
+                        cb?.call();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.22),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          widget.actionLabel!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
           ),
         ),
       ),

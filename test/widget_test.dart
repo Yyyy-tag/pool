@@ -11,8 +11,11 @@ import 'package:hbwe_jwxt/services/app_update_service.dart';
 import 'package:hbwe_jwxt/services/hub_cloud_service.dart';
 import 'package:hbwe_jwxt/services/secure_vault.dart';
 import 'package:hbwe_jwxt/state/app_controller.dart';
+import 'package:hbwe_jwxt/ui/liquid_glass/liquid_glass.dart';
+import 'package:hbwe_jwxt/ui/screens/exams_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/login_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/main_shell.dart';
+import 'package:hbwe_jwxt/ui/screens/navbar_settings_screen.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_hub_button.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_refresh_wrapper.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_toast.dart';
@@ -65,7 +68,7 @@ void main() {
     await tester.pumpAndSettle();
 
     Finder navTab(String label) => find.descendant(
-          of: find.byType(NavigationBar),
+          of: find.byType(LiquidBottomTabs),
           matching: find.text(label),
         );
 
@@ -718,6 +721,440 @@ void main() {
 
     await vault.clearCredentials();
     expect(await vault.loadCredentials(), isNull);
+  });
+
+  testWidgets(
+      'Liquid Glass components: LiquidBottomTabs drag-switch, LiquidSlider drag, LiquidToggle tap/drag & LiquidSegmentedControl',
+      (WidgetTester tester) async {
+    final haptics = <String>[];
+    const channel = MethodChannel('cn.edu.hbwe.shuichi/oiia');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      haptics.add(call.method);
+      return true;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    int tabIndex = 0;
+    double sliderVal = 5;
+    bool toggleVal = false;
+    int segIndex = 0;
+    int buttonTaps = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: ShuichiAmbientBackdrop(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    LiquidSegmentedControl(
+                      items: const [
+                        LiquidSegmentItem(label: '选项A'),
+                        LiquidSegmentItem(label: '选项B'),
+                      ],
+                      selectedIndex: segIndex,
+                      onChanged: (i) => setState(() => segIndex = i),
+                    ),
+                    const SizedBox(height: 16),
+                    LiquidButton(
+                      onTap: () => setState(() => buttonTaps++),
+                      child: const Text('液态按钮'),
+                    ),
+                    const SizedBox(height: 16),
+                    LiquidSlider(
+                      value: sliderVal,
+                      min: 1,
+                      max: 20,
+                      divisions: 19,
+                      onChanged: (v) => setState(() => sliderVal = v),
+                    ),
+                    const SizedBox(height: 16),
+                    LiquidToggle(
+                      value: toggleVal,
+                      onChanged: (v) => setState(() => toggleVal = v),
+                    ),
+                    const SizedBox(height: 24),
+                    LiquidBottomTabs(
+                      items: const [
+                        LiquidTabItem(
+                          icon: Icons.calendar_view_week_outlined,
+                          selectedIcon: Icons.calendar_view_week_rounded,
+                          label: '课表',
+                        ),
+                        LiquidTabItem(
+                          icon: Icons.meeting_room_outlined,
+                          selectedIcon: Icons.meeting_room_rounded,
+                          label: '空教室',
+                        ),
+                        LiquidTabItem(
+                          icon: Icons.person_outline_rounded,
+                          selectedIcon: Icons.person_rounded,
+                          label: '我的',
+                        ),
+                      ],
+                      selectedIndex: tabIndex,
+                      onSelected: (i) => setState(() => tabIndex = i),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Segmented control tap
+    await tester.tap(find.text('选项B'));
+    await tester.pumpAndSettle();
+    expect(segIndex, 1);
+
+    // 1b. LiquidButton tap succeeds & drag-away (>28px) cancels cleanly
+    await tester.tap(find.text('液态按钮'));
+    await tester.pumpAndSettle();
+    expect(buttonTaps, 1);
+    await tester.drag(find.text('液态按钮'), const Offset(0, 60));
+    await tester.pumpAndSettle();
+    expect(buttonTaps, 1);
+
+    // 2. Toggle tap & horizontal drag back to false
+    await tester.tap(find.byType(LiquidToggle));
+    await tester.pumpAndSettle();
+    expect(toggleVal, isTrue);
+    await tester.drag(find.byType(LiquidToggle), const Offset(-40, 0));
+    await tester.pumpAndSettle();
+    expect(toggleVal, isFalse);
+
+    // 3. LiquidSlider drag increases week value smoothly
+    await tester.drag(find.byType(LiquidSlider), const Offset(120, 0));
+    await tester.pumpAndSettle();
+    expect(sliderVal, greaterThan(5));
+
+    // 4. LiquidBottomTabs tap, zero-dead-zone edge drag & horizontal drag across tabs
+    final dockRect = tester.getRect(find.byType(LiquidBottomTabs));
+    // Drag starting near far-left edge of tab 0 should immediately cross to tab 1
+    final edgeDrag = await tester.startGesture(
+      Offset(dockRect.left + 12, dockRect.center.dy),
+    );
+    await edgeDrag.moveBy(Offset(dockRect.width * 0.36, 0));
+    await tester.pump(const Duration(milliseconds: 60));
+    await edgeDrag.up();
+    await tester.pumpAndSettle();
+    expect(tabIndex, 1);
+
+    final g = await tester.startGesture(dockRect.center);
+    await g.moveBy(Offset(dockRect.width * 0.38, 0));
+    await tester.pump(const Duration(milliseconds: 80));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(tabIndex, 2);
+    expect(haptics.where((m) => m == 'tickVibrate').length, greaterThanOrEqualTo(3));
+  });
+
+  testWidgets(
+      'Streamlined NavbarSettingsScreen: tap preview bar sets default tab & LiquidToggle shows/hides tabs',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController();
+    await controller.enterDemoMode();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: NavbarSettingsScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Live LiquidBottomTabs preview + 4 customizable toggles (profile locked)
+    expect(find.byType(LiquidBottomTabs), findsOneWidget);
+    expect(find.byType(LiquidToggle), findsNWidgets(4));
+    expect(find.text('固定在最右侧'), findsOneWidget);
+    expect(controller.uiPrefs.defaultTab, AppTabId.timetable);
+
+    // Tapping "空教室" directly inside the live preview sets it as default startup tab
+    final previewEmptyRoom = find.descendant(
+      of: find.byType(LiquidBottomTabs),
+      matching: find.text('空教室'),
+    );
+    await tester.tap(previewEmptyRoom);
+    await tester.pumpAndSettle();
+    expect(controller.uiPrefs.defaultTab, AppTabId.emptyRoom);
+
+    // Turning off the 4th toggle ("二课") removes it from active navTabs immediately
+    await tester.tap(find.byType(LiquidToggle).at(3));
+    await tester.pumpAndSettle();
+    expect(controller.uiPrefs.navTabs.contains(AppTabId.secondClass), isFalse);
+    expect(controller.uiPrefs.navTabs.last, AppTabId.profile);
+  });
+
+  testWidgets(
+      'LiquidToggle fires exactly once per tap inside LiquidSwitchTile & NavbarSettingsScreen, and ExamsScreen replaces CET button with tinted LiquidButton term picker',
+      (tester) async {
+    final haptics = <String>[];
+    const oiiaChannel = MethodChannel('cn.edu.hbwe.shuichi/oiia');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(oiiaChannel, (call) async {
+      haptics.add(call.method);
+      return true;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(oiiaChannel, null);
+    });
+
+    // 1. Tapping LiquidToggle directly inside LiquidSwitchTile must fire onChanged & tick ONCE
+    bool tileVal = false;
+    int onChangedCount = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setLocal) => LiquidSwitchTile(
+              title: const Text('显示周末'),
+              value: tileVal,
+              onChanged: (v) {
+                onChangedCount++;
+                setLocal(() => tileVal = v);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(LiquidToggle));
+    await tester.pumpAndSettle();
+    expect(tileVal, isTrue);
+    expect(onChangedCount, 1);
+    expect(haptics.where((m) => m == 'tickVibrate').length, 1);
+
+    // Tapping the row text outside the toggle also triggers exactly ONCE
+    haptics.clear();
+    await tester.tap(find.text('显示周末'));
+    await tester.pumpAndSettle();
+    expect(tileVal, isFalse);
+    expect(onChangedCount, 2);
+    expect(haptics.where((m) => m == 'tickVibrate').length, 1);
+
+    // 2. Tapping LiquidToggle inside NavbarSettingsScreen vibrates ONCE (no double tick)
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController();
+    await controller.enterDemoMode();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: NavbarSettingsScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    haptics.clear();
+    await tester.tap(find.byType(LiquidToggle).at(3));
+    await tester.pumpAndSettle();
+    expect(haptics.where((m) => m == 'tickVibrate').length, 1);
+
+    // 3. ExamsScreen removes 四六级 option and uses LiquidButton for term selector
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: ExamsScreen(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('四六级'), findsNothing);
+    expect(find.byType(LiquidButton), findsOneWidget);
+    expect(find.byType(LiquidSegmentedControl), findsOneWidget);
+  });
+
+  testWidgets(
+      'LiquidSegmentedControl with PageController drags 1:1 without bounce-back, LiquidToggle cancels on vertical scroll, and LiquidBottomTabs glides smoothly on long-press',
+      (tester) async {
+    // 1. PageController-linked LiquidSegmentedControl (成绩|考试, 作息|校历)
+    final pageCtrl = PageController(initialPage: 0);
+    addTearDown(pageCtrl.dispose);
+    int segIdx = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setLocal) => Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: LiquidSegmentedControl(
+                    height: 36,
+                    pageController: pageCtrl,
+                    selectedIndex: segIdx,
+                    items: const [
+                      LiquidSegmentItem(label: '成绩'),
+                      LiquidSegmentItem(label: '考试'),
+                    ],
+                    onChanged: (idx) {
+                      setLocal(() => segIdx = idx);
+                      pageCtrl.animateToPage(
+                        idx,
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                      );
+                    },
+                  ),
+                ),
+                Expanded(
+                  child: PageView(
+                    controller: pageCtrl,
+                    onPageChanged: (p) => setLocal(() => segIdx = p),
+                    children: const [
+                      Center(child: Text('PAGE_0')),
+                      Center(child: Text('PAGE_1')),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final segRect = tester.getRect(find.byType(LiquidSegmentedControl));
+    final drag = await tester.startGesture(
+      Offset(segRect.left + segRect.width * 0.25, segRect.center.dy),
+    );
+    await drag.moveBy(Offset(segRect.width * 0.48, 0));
+    await tester.pump(const Duration(milliseconds: 40));
+    // Live 1:1 PageController scrub during drag
+    expect(pageCtrl.page, greaterThan(0.7));
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    // Must NEVER bounce back toward 0 after release!
+    expect(pageCtrl.page, greaterThan(0.7));
+    await tester.pumpAndSettle();
+    expect(segIdx, 1);
+    expect(pageCtrl.page, closeTo(1.0, 0.01));
+
+    // 2. Vertical drag on LiquidToggle inside ListView cancels cleanly (no accidental flip)
+    bool toggleVal = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setLocal) => ListView(
+              children: [
+                const SizedBox(height: 120),
+                Center(
+                  child: LiquidToggle(
+                    value: toggleVal,
+                    onChanged: (v) => setLocal(() => toggleVal = v),
+                  ),
+                ),
+                const SizedBox(height: 900),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final toggleCenter = tester.getCenter(find.byType(LiquidToggle));
+    final vDrag = await tester.startGesture(toggleCenter);
+    await vDrag.moveBy(const Offset(0, -60));
+    await tester.pump(const Duration(milliseconds: 40));
+    await vDrag.up();
+    await tester.pumpAndSettle();
+    expect(toggleVal, isTrue);
+
+    // 3. Long-pressing distant tab 0 ("课表") from tab 4 ("我的") glides cleanly & selects 0
+    int tabIdx = 4;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setLocal) => Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: LiquidBottomTabs(
+                  selectedIndex: tabIdx,
+                  onSelected: (i) => setLocal(() => tabIdx = i),
+                  items: const [
+                    LiquidTabItem(
+                      icon: Icons.calendar_today_outlined,
+                      selectedIcon: Icons.calendar_today,
+                      label: '课表',
+                    ),
+                    LiquidTabItem(
+                      icon: Icons.meeting_room_outlined,
+                      selectedIcon: Icons.meeting_room,
+                      label: '空教室',
+                    ),
+                    LiquidTabItem(
+                      icon: Icons.school_outlined,
+                      selectedIcon: Icons.school,
+                      label: '学业',
+                    ),
+                    LiquidTabItem(
+                      icon: Icons.star_outline,
+                      selectedIcon: Icons.star,
+                      label: '二课',
+                    ),
+                    LiquidTabItem(
+                      icon: Icons.person_outline,
+                      selectedIcon: Icons.person,
+                      label: '我的',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final dockRect = tester.getRect(find.byType(LiquidBottomTabs));
+    // Hold distant tab 0 ("课表") from tab 4 ("我的"), slide vertically up/down, then release:
+    // must stay locked on tab 0 and NEVER cancel back to tab 4!
+    final hold = await tester.startGesture(
+      Offset(dockRect.left + dockRect.width * 0.1, dockRect.center.dy),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+    await hold.moveBy(const Offset(0, -45));
+    await tester.pump(const Duration(milliseconds: 60));
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(tabIdx, 0);
+
+    // Hold tab 0, move vertically first then slide right to tab 2: still follows 1:1!
+    final diag = await tester.startGesture(
+      Offset(dockRect.left + dockRect.width * 0.1, dockRect.center.dy),
+    );
+    await diag.moveBy(const Offset(0, -30));
+    await tester.pump(const Duration(milliseconds: 40));
+    await diag.moveBy(Offset(dockRect.width * 0.42, 10));
+    await tester.pump(const Duration(milliseconds: 60));
+    await diag.up();
+    await tester.pumpAndSettle();
+    expect(tabIdx, 2);
   });
 }
 

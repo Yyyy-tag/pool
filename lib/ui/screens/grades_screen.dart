@@ -6,6 +6,7 @@ import '../../core/app_theme.dart';
 import '../../models/models.dart';
 import '../../services/native_file_helper.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import '../widgets/term_picker_sheet.dart';
 import '../widgets/zoom_image_viewer.dart';
@@ -71,15 +72,12 @@ class _GradesScreenState extends State<GradesScreen> {
       level == CetLevel.cet4 ? const Color(0xFF1565C0) : const Color(0xFF5E35B1);
 
   void _showGradeDetail(GradeItem g) {
-    showModalBottomSheet<void>(
+    showLiquidBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (context) => SafeArea(
+        top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -100,7 +98,7 @@ class _GradesScreenState extends State<GradesScreen> {
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: _scoreColor(g).withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
                       g.scoreText,
@@ -127,14 +125,22 @@ class _GradesScreenState extends State<GradesScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              _InfoLine(label: '课程代码', value: g.courseId),
-              _InfoLine(label: '课程性质', value: g.courseNature),
-              _InfoLine(label: '考试性质', value: g.examNature),
-              _InfoLine(label: '授课教师', value: g.teacher),
-              _InfoLine(label: '开课学院', value: g.college),
-              _InfoLine(
-                label: '修读学期',
-                value: widget.controller.formatRawTerm(g.xnm, g.xqm),
+              LiquidGlassCard(
+                opacity: 0.72,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                child: Column(
+                  children: [
+                    _InfoLine(label: '课程代码', value: g.courseId),
+                    _InfoLine(label: '课程性质', value: g.courseNature),
+                    _InfoLine(label: '考试性质', value: g.examNature),
+                    _InfoLine(label: '授课教师', value: g.teacher),
+                    _InfoLine(label: '开课学院', value: g.college),
+                    _InfoLine(
+                      label: '修读学期',
+                      value: widget.controller.formatRawTerm(g.xnm, g.xqm),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -157,42 +163,39 @@ class _GradesScreenState extends State<GradesScreen> {
       text: r.writingScore > 0 ? '${r.writingScore}' : '',
     );
 
-    final ok = await showDialog<bool>(
+    final ok = await showLiquidDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('编辑成绩信息', style: TextStyle(fontSize: 17)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: sessionCtrl,
-                decoration: const InputDecoration(
-                  labelText: '考试时间',
-                  hintText: '2025年12月',
-                ),
+      builder: (context) => LiquidDialogContainer(
+        title: const Text('编辑成绩信息'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: sessionCtrl,
+              decoration: const InputDecoration(
+                labelText: '考试时间',
+                hintText: '2025年12月',
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: lCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '听力'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: rCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '阅读'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: wCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '写作和翻译'),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: lCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '听力'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: rCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '阅读'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: wCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '写作和翻译'),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -254,13 +257,8 @@ class _GradesScreenState extends State<GradesScreen> {
   }
 
   void _showCetScoreDetail(CetScoreRecord initial, {required bool isBest}) {
-    showModalBottomSheet<void>(
+    showLiquidBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (context) => AnimatedBuilder(
         animation: widget.controller,
         builder: (context, _) {
@@ -791,21 +789,32 @@ class _GradesScreenState extends State<GradesScreen> {
           widget.controller.changeGradesTerm(widget.controller.gradesTerm),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(14),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.fromLTRB(
+          14,
+          14,
+          14,
+          AppTheme.dockBottomClearance(context),
+        ),
         children: [
-          // Flat Solid-Color GPA Summary Banner (unified 172px 3-tier geometry, no gradient)
+          // Unified 172px GPA Summary Hero Banner with Liquid Glass bevel rim & glass pills
           Container(
             constraints:
                 const BoxConstraints(minHeight: AppTheme.heroBannerHeight),
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
             decoration: BoxDecoration(
               color: AppTheme.bannerGrades,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.28),
+                width: 1.0,
+              ),
               boxShadow: [
                 BoxShadow(
-                  color: AppTheme.bannerGrades.withValues(alpha: 0.18),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
+                  color: AppTheme.bannerGrades.withValues(alpha: 0.26),
+                  blurRadius: 18,
+                  spreadRadius: -3,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
@@ -1551,36 +1560,46 @@ class _CetSubScoreCard extends StatelessWidget {
     final ratio = score > 0 ? (score / maxScore).clamp(0.0, 1.0) : 0.0;
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 9 : 11,
+        horizontal: compact ? 8 : 9,
         vertical: compact ? 7 : 10,
       ),
       decoration: BoxDecoration(
-        color: const Color(0xFFF6F8FC),
-        borderRadius: BorderRadius.circular(11),
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: compact ? 11 : 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.black54,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 11 : 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black54,
+                  ),
                 ),
               ),
-              const Spacer(),
-              if (!compact)
+              if (!compact) ...[
+                const SizedBox(width: 2),
                 Text(
                   '/$maxScore',
+                  maxLines: 1,
+                  softWrap: false,
                   style: const TextStyle(
-                    fontSize: 10,
+                    fontSize: 9.5,
                     color: Colors.black38,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
+              ],
             ],
           ),
           SizedBox(height: compact ? 3 : 5),

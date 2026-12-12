@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/constants.dart';
+import '../../core/haptics.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/room_detail_sheet.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
@@ -299,6 +302,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
 
   void _onSelectDate(int week, int day) {
     if (_selectedWeek == week && _selectedDayOfWeek == day) return;
+    ShuichiHaptics.tick();
     setState(() {
       _isNowPresetActive = false;
       _selectedWeek = week;
@@ -312,6 +316,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   }
 
   void _onTogglePeriodBlock(List<int> block) {
+    ShuichiHaptics.tick();
     setState(() {
       _isNowPresetActive = false;
       final isSelected = block.every(_selectedPeriods.contains);
@@ -325,6 +330,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   }
 
   void _toggleWing(String wingId) {
+    ShuichiHaptics.tick();
     setState(() {
       if (!_expandedWings.add(wingId)) {
         _expandedWings.remove(wingId);
@@ -543,28 +549,35 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
         ? _searchAllRooms(queryText, currentFreeRooms)
         : const <({EmptyRoomItem room, bool isFreeNow, int rank})>[];
 
-    return Column(
-      children: [
-        // 1. Exact 44px Header Bar with smooth open/close search transition
-        Container(
-          height: ScheduleGridMetrics.headerHeight,
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0.06, 0),
-                  end: Offset.zero,
-                ).animate(anim),
-                child: child,
-              ),
-            ),
-            child: _searchVisible
+    // 1. Exact 44px Clean White Header Bar (painted LAST in Stack so dragged
+    //    `此刻空闲` & `水池标` LiquidButtons float cleanly ON TOP of the weekday bar!)
+    final headerBar = Container(
+      height: ScheduleGridMetrics.headerHeight,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        layoutBuilder: (currentChild, previousChildren) => Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            ...previousChildren,
+            ?currentChild,
+          ],
+        ),
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.06, 0),
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        ),
+        child: _searchVisible
                 ? Row(
                     key: const ValueKey('search_bar'),
                     children: [
@@ -692,46 +705,43 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                         ),
                       ),
                       const SizedBox(width: 4),
-                      Material(
-                        color: _isNowPresetActive && hasPeriodSelected
+                      LiquidButton(
+                        useBackdropShader: false,
+                        borderRadius: BorderRadius.circular(999),
+                        surfaceColor: _isNowPresetActive && hasPeriodSelected
                             ? const Color(0xFF00897B)
-                            : const Color(0xFF00897B).withValues(alpha: 0.11),
-                        borderRadius: BorderRadius.circular(18),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: _applyNowPreset,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9.5,
-                              vertical: 5.5,
+                            : const Color(0xFF00897B).withValues(alpha: 0.12),
+                        elevationOpacity:
+                            _isNowPresetActive && hasPeriodSelected ? 0.18 : 0.0,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5.5,
+                        ),
+                        onTap: _applyNowPreset,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.bolt_rounded,
+                              size: 14.5,
+                              color: _isNowPresetActive && hasPeriodSelected
+                                  ? Colors.white
+                                  : const Color(0xFF00897B),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.bolt_rounded,
-                                  size: 14.5,
-                                  color: _isNowPresetActive && hasPeriodSelected
-                                      ? Colors.white
-                                      : const Color(0xFF00897B),
-                                ),
-                                const SizedBox(width: 2),
-                                Text(
-                                  '此刻空闲',
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color:
-                                        _isNowPresetActive && hasPeriodSelected
-                                            ? Colors.white
-                                            : const Color(0xFF00897B),
-                                  ),
-                                ),
-                              ],
+                            const SizedBox(width: 2),
+                            Text(
+                              '此刻空闲',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: _isNowPresetActive && hasPeriodSelected
+                                    ? Colors.white
+                                    : const Color(0xFF00897B),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -739,16 +749,20 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                     ],
                   ),
           ),
-        ),
+    );
 
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
         // 2. Main content wrapped in Stack so search results glide smoothly OVER
         //    the grid without resizing or squishing the left period rail
-        Expanded(
+        Positioned.fill(
+          top: ScheduleGridMetrics.headerHeight,
           child: Stack(
             children: [
               Column(
                 children: [
-                  // Exact 42px Swipeable Weekday Row (follows selected date month + closest weekday)
+                  // Exact 42px Clean White Swipeable Weekday Row
                   Container(
                     height: ScheduleGridMetrics.weekdayHeight,
                     padding: const EdgeInsets.symmetric(vertical: 2),
@@ -756,7 +770,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                       color: Colors.white,
                       border: Border(
                         bottom: BorderSide(
-                          color: Colors.black.withValues(alpha: 0.06),
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.06),
                         ),
                       ),
                     ),
@@ -878,7 +892,8 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                             color: Colors.white,
                             border: Border(
                               right: BorderSide(
-                                color: Colors.black.withValues(alpha: 0.06),
+                                color: const Color(0xFF0F172A)
+                                    .withValues(alpha: 0.06),
                               ),
                             ),
                           ),
@@ -890,12 +905,21 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                   2.0 +
                                   2.0 +
                                   2.0;
-                              final unitH = (constraints.maxHeight / totalWeight)
-                                  .clamp(40.0, 74.0);
+                              final dockClearance =
+                                  AppTheme.dockBottomClearance(
+                                context,
+                                extra: 6,
+                              );
+                              final usableH = (constraints.maxHeight -
+                                      dockClearance)
+                                  .clamp(280.0, constraints.maxHeight);
+                              final unitH =
+                                  (usableH / totalWeight).clamp(36.0, 68.0);
                               final primary =
                                   Theme.of(context).colorScheme.primary;
 
                               return SingleChildScrollView(
+                                padding: EdgeInsets.only(bottom: dockClearance),
                                 child: Column(
                                   children: _periodBlocks.map((b) {
                                     final blockH = b.weight * unitH;
@@ -909,17 +933,46 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                           horizontal: 5,
                                           vertical: 3,
                                         ),
-                                        child: Material(
-                                          color: selected
-                                              ? primary
-                                              : const Color(0xFFF5F7FB),
-                                          borderRadius:
-                                              BorderRadius.circular(11),
-                                          child: InkWell(
+                                        child: AnimatedContainer(
+                                          duration:
+                                              const Duration(milliseconds: 180),
+                                          curve: Curves.easeOutCubic,
+                                          decoration: BoxDecoration(
+                                            color: selected
+                                                ? primary
+                                                : Colors.white
+                                                    .withValues(alpha: 0.80),
                                             borderRadius:
-                                                BorderRadius.circular(11),
-                                            onTap: () =>
-                                                _onTogglePeriodBlock(b.periods),
+                                                BorderRadius.circular(13),
+                                            border: Border.all(
+                                              color: selected
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.35)
+                                                  : Colors.white
+                                                      .withValues(alpha: 0.92),
+                                              width: 1.0,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: selected
+                                                    ? primary
+                                                        .withValues(alpha: 0.28)
+                                                    : Colors.black.withValues(
+                                                        alpha: 0.03),
+                                                blurRadius: selected ? 10 : 4,
+                                                offset: const Offset(0, 2),
+                                              ),
+                                            ],
+                                          ),
+                                          clipBehavior: Clip.antiAlias,
+                                          child: Material(
+                                            color: Colors.transparent,
+                                            child: InkWell(
+                                              borderRadius:
+                                                  BorderRadius.circular(13),
+                                              onTap: () =>
+                                                  _onTogglePeriodBlock(
+                                                      b.periods),
                                             child: Center(
                                               child: b.periods.length == 1
                                                   ? Text(
@@ -1000,12 +1053,13 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                                           ),
                                                         ),
                                                       ],
-                                                    ),
+                                                          ),
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ),
-                                    );
+                                        );
                                   }).toList(),
                                 ),
                               );
@@ -1092,9 +1146,15 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                                 : ListView.builder(
                                                     key: const ValueKey(
                                                         'rooms_list'),
-                                                    padding: const EdgeInsets
-                                                        .fromLTRB(
-                                                        10, 6, 12, 24),
+                                                    padding: EdgeInsets.fromLTRB(
+                                                      10,
+                                                      6,
+                                                      12,
+                                                      AppTheme
+                                                          .dockBottomClearance(
+                                                        context,
+                                                      ),
+                                                    ),
                                                     addAutomaticKeepAlives:
                                                         false,
                                                     itemCount:
@@ -1123,7 +1183,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                     curve: Curves.easeOutCubic,
                     opacity: showingSearchResults ? 1.0 : 0.0,
                     child: Container(
-                      color: const Color(0xFFF4F7FB),
+                      color: const Color(0xF2EEF4FB),
                       child: !showingSearchResults
                           ? const SizedBox.shrink()
                           : searchResults.isEmpty
@@ -1143,6 +1203,9 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                   builder: (listCtx) {
                                     final bottomInset =
                                         MediaQuery.viewInsetsOf(listCtx).bottom;
+                                    final dockBottom = bottomInset > 80
+                                        ? bottomInset + 20
+                                        : AppTheme.dockBottomClearance(listCtx);
                                     return ListView.separated(
                                       keyboardDismissBehavior:
                                           ScrollViewKeyboardDismissBehavior
@@ -1151,7 +1214,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                         12,
                                         12,
                                         12,
-                                        bottomInset + 20,
+                                        dockBottom,
                                       ),
                                       itemCount: searchResults.length,
                                       separatorBuilder: (_, _) =>
@@ -1282,6 +1345,14 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
             ],
           ),
         ),
+        // Paint header bar LAST so dragged `此刻空闲` & `水池标` float above weekday bar
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: ScheduleGridMetrics.headerHeight,
+          child: headerBar,
+        ),
       ],
     );
   }
@@ -1392,72 +1463,57 @@ class _AnimatedWingCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: onToggleWing,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
+          LiquidGlassCard(
+            borderRadius: BorderRadius.circular(15),
+            borderAccent: expanded ? entry.accent : null,
+            opacity: expanded ? 0.88 : 0.80,
+            onTap: onToggleWing,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
+                  decoration: BoxDecoration(
                     color: expanded
-                        ? entry.accent.withValues(alpha: 0.35)
-                        : Colors.black.withValues(alpha: 0.06),
+                        ? entry.accent
+                        : entry.accent.withValues(alpha: 0.13),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    entry.label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: expanded ? Colors.white : entry.accent,
+                    ),
                   ),
                 ),
-                child: Row(
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: expanded
-                            ? entry.accent
-                            : entry.accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        entry.label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: expanded ? Colors.white : entry.accent,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${entry.rooms.length} 间',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black54,
-                      ),
-                    ),
-                    const Spacer(),
-                    AnimatedRotation(
-                      turns: expanded ? 0.5 : 0.0,
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      child: Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 20,
-                        color: entry.accent,
-                      ),
-                    ),
-                  ],
+                const SizedBox(width: 8),
+                Text(
+                  '${entry.rooms.length} 间',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black54,
+                  ),
                 ),
-              ),
+                const Spacer(),
+                AnimatedRotation(
+                  turns: expanded ? 0.5 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: entry.accent,
+                  ),
+                ),
+              ],
             ),
           ),
           ClipRect(
@@ -1596,76 +1652,68 @@ class _RoomTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(11),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(11),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: accent.withValues(alpha: 0.16)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return LiquidGlassCard(
+      borderRadius: BorderRadius.circular(14),
+      borderAccent: accent,
+      opacity: 0.82,
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      room.shortRoomNumber,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
+              Expanded(
+                child: Text(
+                  room.shortRoomNumber,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.2,
                   ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 15,
-                    color: accent.withValues(alpha: 0.45),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 3),
-              Row(
-                children: [
-                  if (room.seats > 0)
-                    Text(
-                      '${room.seats}座',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: accent,
-                      ),
-                    ),
-                  if (room.seats > 0 && room.roomType.isNotEmpty)
-                    const Text(
-                      ' · ',
-                      style: TextStyle(fontSize: 10, color: Colors.black26),
-                    ),
-                  if (room.roomType.isNotEmpty)
-                    Expanded(
-                      child: Text(
-                        room.roomType,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: Colors.black54,
-                        ),
-                      ),
-                    ),
-                ],
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 15,
+                color: accent.withValues(alpha: 0.45),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              if (room.seats > 0)
+                Text(
+                  '${room.seats}座',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              if (room.seats > 0 && room.roomType.isNotEmpty)
+                const Text(
+                  ' · ',
+                  style: TextStyle(fontSize: 10, color: Colors.black26),
+                ),
+              if (room.roomType.isNotEmpty)
+                Expanded(
+                  child: Text(
+                    room.roomType,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: Colors.black54,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

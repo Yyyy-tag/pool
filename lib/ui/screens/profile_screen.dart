@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/constants.dart';
 import '../../core/haptics.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/oiia_cat_easter_egg.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_tgs_avatar.dart';
@@ -88,14 +90,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _showAvatarPicker(BuildContext context) async {
     ShuichiHaptics.tick();
     final currentId = ShuichiAvatars.normalizeId(controller.uiPrefs.avatarId);
-    final selected = await showModalBottomSheet<String>(
+    final selected = await showLiquidBottomSheet<String>(
       context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (ctx) => _AvatarPickerSheet(currentId: currentId),
     );
 
@@ -110,12 +106,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final urlCtrl = TextEditingController(text: controller.baseUrl);
     bool allowBadCert = controller.allowBadCert;
 
-    final saved = await showDialog<bool>(
+    final saved = await showLiquidDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setLocal) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        builder: (context, setLocal) => LiquidDialogContainer(
           title: const Text('教务连接设置'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -128,7 +122,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              SwitchListTile.adaptive(
+              LiquidSwitchTile(
                 contentPadding: EdgeInsets.zero,
                 value: allowBadCert,
                 onChanged: (v) => setLocal(() => allowBadCert = v),
@@ -169,13 +163,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _showDiagnosticsSheet(BuildContext context) {
     final logs = controller.client.diagnostics;
-    showModalBottomSheet<void>(
+    showLiquidBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (context) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.65,
@@ -278,32 +267,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final schedule = controller.scheduleConfig;
     final uiPrefs = controller.uiPrefs;
 
-    return Column(
+    return Stack(
+      clipBehavior: Clip.none,
       children: [
-        // Exact 44px Header Bar (pixel-aligned 0.0px drift across all 5 tabs)
-        Container(
-          height: ScheduleGridMetrics.headerHeight,
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
-          child: Row(
-            children: [
-              const Text(
-                '我的',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              const Spacer(),
-              ShuichiHubButton(controller: controller),
-            ],
-          ),
-        ),
-        Container(height: 1, color: Colors.black.withValues(alpha: 0.06)),
-        Expanded(
+        Positioned.fill(
+          top: ScheduleGridMetrics.headerHeight + 0.8,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              AppTheme.dockBottomClearance(context),
+            ),
             children: [
         // Clean Profile Header with 1-tap Telegram Animated Avatar switcher
         Card(
@@ -531,8 +506,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Card(
           child: Column(
             children: [
-              SwitchListTile.adaptive(
-                secondary: const Icon(Icons.vpn_key_outlined),
+              LiquidSwitchTile(
+                leading: const Icon(Icons.vpn_key_outlined),
                 value: controller.autoLoginEnabled,
                 onChanged: isDemo
                     ? null
@@ -560,11 +535,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 onTap: () async {
-                  final ok = await showDialog<bool>(
+                  final ok = await showLiquidDialog<bool>(
                     context: context,
-                    builder: (context) => AlertDialog(
+                    builder: (context) => LiquidDialogContainer(
                       title: const Text('退出登录？'),
-                      content: const Text('将清除本机保存的账号与登录状态。'),
+                      content: const Text(
+                        '将清除本机保存的账号与登录状态。',
+                        style: TextStyle(fontSize: 14, color: Colors.black54),
+                      ),
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(context, false),
@@ -645,6 +623,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ],
     ),
+        ),
+        Positioned(
+          top: ScheduleGridMetrics.headerHeight,
+          left: 0,
+          right: 0,
+          height: 0.8,
+          child: ColoredBox(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: ScheduleGridMetrics.headerHeight,
+          child: Container(
+            height: ScheduleGridMetrics.headerHeight,
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
+            child: Row(
+              children: [
+                const Text(
+                  '我的',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const Spacer(),
+                ShuichiHubButton(controller: controller),
+              ],
+            ),
+          ),
         ),
       ],
     );

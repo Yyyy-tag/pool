@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/captcha_dialog.dart';
 import 'webview_portal_screen.dart';
 
@@ -69,7 +70,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
     if (widget.controller.pendingCaptcha != null) {
-      await showDialog<bool>(
+      await showLiquidDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (_) => CaptchaDialog(controller: widget.controller),
@@ -107,69 +108,86 @@ class _LoginScreenState extends State<LoginScreen> {
     final busy = widget.controller.isBusy;
 
     return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 18),
-                // Clean minimalist white brand header
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: Colors.black.withValues(alpha: 0.06),
+      body: ShuichiAmbientBackdrop(
+        primaryGlow: const Color(0xFF38BDF8),
+        secondaryGlow: const Color(0xFF6366F1),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 18),
+                  // Luminous minimalist brand header
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          width: 78,
+                          height: 78,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned.fill(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(5),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(18),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFF0EA5E9)
+                                              .withValues(alpha: 0.28),
+                                          blurRadius: 22,
+                                          spreadRadius: -2,
+                                          offset: const Offset(0, 10),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Image.asset(
+                                JwxtConstants.logoAssetPath,
+                                width: 78,
+                                height: 78,
+                                fit: BoxFit.contain,
+                                filterQuality: FilterQuality.medium,
+                              ),
+                            ],
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.05),
-                              blurRadius: 14,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Image.asset(
-                          JwxtConstants.logoAssetPath,
-                          fit: BoxFit.cover,
+                        const SizedBox(height: 14),
+                        const Text(
+                          JwxtConstants.appName,
+                          style: TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.2,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        JwxtConstants.appName,
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.0,
+                        const SizedBox(height: 4),
+                        const Text(
+                          JwxtConstants.schoolName,
+                          style: TextStyle(
+                            color: Colors.black45,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        JwxtConstants.schoolName,
-                        style: TextStyle(
-                          color: Colors.black45,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 26),
+                  const SizedBox(height: 22),
 
-                // Login Card
-                Card(
-                  child: Padding(
+                  // Real-time Refracting Liquid Glass Login Panel
+                  LiquidGlassSurface(
+                    borderRadius: BorderRadius.circular(28),
+                    style: LiquidGlassStyle.panel,
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -216,7 +234,8 @@ class _LoginScreenState extends State<LoginScreen> {
                               (v == null || v.isEmpty) ? '请输入密码' : null,
                         ),
                         const SizedBox(height: 10),
-                        SwitchListTile.adaptive(
+                        LiquidSwitchTile(
+                          dense: true,
                           contentPadding: EdgeInsets.zero,
                           value: _rememberAutoLogin,
                           onChanged: (v) =>
@@ -234,8 +253,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: Colors.red.shade50,
-                              borderRadius: BorderRadius.circular(12),
+                              color: Colors.red.shade50.withValues(alpha: 0.9),
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(color: Colors.red.shade200),
                             ),
                             child: Row(
@@ -266,7 +285,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: FilledButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 15),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(999),
                             ),
                           ),
                           icon: busy
@@ -297,7 +316,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 12),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                    borderRadius: BorderRadius.circular(999),
                                   ),
                                 ),
                                 icon: const Icon(Icons.public, size: 18),
@@ -314,7 +333,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 12),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                    borderRadius: BorderRadius.circular(999),
                                   ),
                                 ),
                                 icon: const Icon(Icons.visibility_outlined,
@@ -327,24 +346,23 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                     ),
                   ),
-                ),
 
-                const SizedBox(height: 14),
+                  const SizedBox(height: 14),
 
-                // Expandable campus / WebVPN server settings
-                TextButton.icon(
-                  onPressed: () =>
-                      setState(() => _showAdvanced = !_showAdvanced),
-                  icon: Icon(
-                    _showAdvanced ? Icons.expand_less : Icons.tune_rounded,
-                    size: 18,
+                  // Expandable campus / WebVPN server settings
+                  TextButton.icon(
+                    onPressed: () =>
+                        setState(() => _showAdvanced = !_showAdvanced),
+                    icon: Icon(
+                      _showAdvanced ? Icons.expand_less : Icons.tune_rounded,
+                      size: 18,
+                    ),
+                    label:
+                        Text(_showAdvanced ? '收起教务连接设置' : '自定义教务地址 / 校园网设置'),
                   ),
-                  label: Text(_showAdvanced ? '收起教务连接设置' : '自定义教务地址 / 校园网设置'),
-                ),
 
-                if (_showAdvanced)
-                  Card(
-                    child: Padding(
+                  if (_showAdvanced)
+                    LiquidGlassCard(
                       padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -357,10 +375,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          SwitchListTile.adaptive(
+                          LiquidSwitchTile(
                             contentPadding: EdgeInsets.zero,
                             value: _allowBadCert,
-                            onChanged: (v) => setState(() => _allowBadCert = v),
+                            onChanged: (v) =>
+                                setState(() => _allowBadCert = v),
                             title: const Text(
                               '兼容校内自签 HTTPS 证书',
                               style: TextStyle(fontSize: 13.5),
@@ -373,8 +392,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ],
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

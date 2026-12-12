@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 
 class CaptchaDialog extends StatefulWidget {
   final AppController controller;
@@ -51,8 +52,7 @@ class _CaptchaDialogState extends State<CaptchaDialog> {
       animation: widget.controller,
       builder: (context, _) {
         final challenge = widget.controller.pendingCaptcha;
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        return LiquidDialogContainer(
           title: const Row(
             children: [
               Icon(Icons.verified_user_outlined),

@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../core/app_theme.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/captcha_dialog.dart';
 import '../widgets/sync_status_bar.dart';
 import 'academics_screen.dart';
@@ -65,7 +69,7 @@ class _MainShellState extends State<MainShell> {
       _captchaDialogOpen = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        await showDialog<bool>(
+        await showLiquidDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => CaptchaDialog(controller: widget.controller),
@@ -75,31 +79,67 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  NavigationDestination _destinationFor(AppTabId tab) => switch (tab) {
-        AppTabId.timetable => const NavigationDestination(
-            icon: Icon(Icons.calendar_view_week_outlined),
-            selectedIcon: Icon(Icons.calendar_view_week_rounded),
+  LiquidTabItem _tabItemFor(AppTabId tab) => switch (tab) {
+        AppTabId.timetable => const LiquidTabItem(
+            icon: Icons.calendar_view_week_outlined,
+            selectedIcon: Icons.calendar_view_week_rounded,
             label: '课表',
+            accentColor: AppTheme.primarySeed,
           ),
-        AppTabId.emptyRoom => const NavigationDestination(
-            icon: Icon(Icons.meeting_room_outlined),
-            selectedIcon: Icon(Icons.meeting_room_rounded),
+        AppTabId.emptyRoom => const LiquidTabItem(
+            icon: Icons.meeting_room_outlined,
+            selectedIcon: Icons.meeting_room_rounded,
             label: '空教室',
+            accentColor: AppTheme.accentTeal,
           ),
-        AppTabId.academics => const NavigationDestination(
-            icon: Icon(Icons.school_outlined),
-            selectedIcon: Icon(Icons.school_rounded),
+        AppTabId.academics => const LiquidTabItem(
+            icon: Icons.school_outlined,
+            selectedIcon: Icons.school_rounded,
             label: '学业',
+            accentColor: AppTheme.bannerGrades,
           ),
-        AppTabId.secondClass => const NavigationDestination(
-            icon: Icon(Icons.workspace_premium_outlined),
-            selectedIcon: Icon(Icons.workspace_premium_rounded),
+        AppTabId.secondClass => const LiquidTabItem(
+            icon: Icons.workspace_premium_outlined,
+            selectedIcon: Icons.workspace_premium_rounded,
             label: '二课',
+            accentColor: AppTheme.bannerSecondClass,
           ),
-        AppTabId.profile => const NavigationDestination(
-            icon: Icon(Icons.person_outline_rounded),
-            selectedIcon: Icon(Icons.person_rounded),
+        AppTabId.profile => const LiquidTabItem(
+            icon: Icons.person_outline_rounded,
+            selectedIcon: Icons.person_rounded,
             label: '我的',
+            accentColor: AppTheme.primarySeed,
+          ),
+      };
+
+  (Color primaryGlow, Color secondaryGlow, Color accent) _atmosphereFor(
+    AppTabId tab,
+  ) =>
+      switch (tab) {
+        AppTabId.timetable => (
+            const Color(0xFF38BDF8),
+            const Color(0xFF3B82F6),
+            AppTheme.primarySeed,
+          ),
+        AppTabId.emptyRoom => (
+            const Color(0xFF14B8A6),
+            const Color(0xFF38BDF8),
+            AppTheme.accentTeal,
+          ),
+        AppTabId.academics => (
+            const Color(0xFF2563EB),
+            const Color(0xFF10B981),
+            AppTheme.bannerGrades,
+          ),
+        AppTabId.secondClass => (
+            const Color(0xFF7C3AED),
+            const Color(0xFF38BDF8),
+            AppTheme.bannerSecondClass,
+          ),
+        AppTabId.profile => (
+            const Color(0xFF0EA5E9),
+            const Color(0xFF6366F1),
+            AppTheme.primarySeed,
           ),
       };
 
@@ -121,56 +161,201 @@ class _MainShellState extends State<MainShell> {
     final activeTab = navTabs[currentIndex];
     _mountedTabs.add(activeTab);
 
+    final (primaryGlow, secondaryGlow, tabAccent) = _atmosphereFor(activeTab);
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+
     return Scaffold(
-      // Keep Empty Rooms left period rail completely stationary when search keyboard rises!
-      resizeToAvoidBottomInset: activeTab != AppTabId.emptyRoom,
-      body: SafeArea(
-        top: true,
-        bottom: false,
+      // Keep the entire shell & floating Liquid Glass dock rock-solid when soft
+      // keyboard rises or dismisses in Empty Rooms / Grades search (zero bounce!).
+      resizeToAvoidBottomInset: false,
+      backgroundColor: Colors.white,
+      body: ShuichiAmbientBackdrop(
+        primaryGlow: primaryGlow,
+        secondaryGlow: secondaryGlow,
+        baseColor: Colors.white,
         child: Stack(
           children: [
+            // 1. Full-bleed tab pages flowing cleanly underneath the floating Liquid Glass dock
             Positioned.fill(
-              child: IndexedStack(
-                index: currentIndex,
-                children: navTabs.map((tab) {
-                  if (!_mountedTabs.contains(tab)) {
-                    return const SizedBox.shrink();
-                  }
-                  return TickerMode(
-                    enabled: tab == activeTab,
-                    child: RepaintBoundary(
-                      child: _ActiveTabScope(
-                        controller: c,
-                        active: tab == activeTab,
-                        builder: (_) => _pageFor(tab),
+              child: SafeArea(
+                top: true,
+                bottom: false,
+                child: Material(
+                  color: activeTab == AppTabId.timetable
+                      ? Colors.white
+                      : AppTheme.surfaceBg,
+                  child: IndexedStack(
+                  index: currentIndex,
+                  children: navTabs.map((tab) {
+                    if (!_mountedTabs.contains(tab)) {
+                      return const SizedBox.shrink();
+                    }
+                    return TickerMode(
+                      enabled: tab == activeTab,
+                      child: RepaintBoundary(
+                        child: _ActiveTabScope(
+                          controller: c,
+                          active: tab == activeTab,
+                          builder: (_) => _pageFor(tab),
+                        ),
                       ),
-                    ),
-                  );
-                }).toList(),
+                    );
+                  }).toList(),
+                ),
+                ),
               ),
             ),
+
+            // 2. Unified Liquid Glass Sync Capsule (strictly below top header & weekday bar)
+            Positioned.fill(
+              child: SafeArea(
+                top: true,
+                bottom: false,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      key: const ValueKey('sync_status_bar_slot'),
+                      top: (activeTab == AppTabId.emptyRoom ||
+                              activeTab == AppTabId.timetable)
+                          ? 90
+                          : 48,
+                      left: activeTab == AppTabId.emptyRoom ? 64 : 0,
+                      right: 0,
+                      child: SyncStatusBar(
+                        controller: c,
+                        onRetry: c.syncAllRealtime,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // 3. Floating Kyant0 LiquidBottomTabs Dock with smooth keyboard-aware glide
             Positioned(
-              key: const ValueKey('sync_status_bar_slot'),
-              top: (activeTab == AppTabId.emptyRoom ||
-                      activeTab == AppTabId.timetable)
-                  ? 90
-                  : 48,
-              left: activeTab == AppTabId.emptyRoom ? 64 : 0,
-              right: 0,
-              child: SyncStatusBar(
-                controller: c,
-                onRetry: c.syncAllRealtime,
+              left: 16,
+              right: 16,
+              bottom: safeBottom + AppTheme.floatingDockMarginBottom,
+              child: _KeyboardAwareDockSlot(
+                safeBottom: safeBottom,
+                dockHeight: AppTheme.floatingDockHeight,
+                builder: (repaintListenable) => LiquidBottomTabs(
+                  key: const ValueKey('shuichi_liquid_bottom_tabs'),
+                  items: navTabs.map(_tabItemFor).toList(),
+                  selectedIndex: currentIndex,
+                  accentColor: tabAccent,
+                  height: AppTheme.floatingDockHeight,
+                  repaintListenable: repaintListenable,
+                  onSelected: (i) => setState(() => _activeTab = navTabs[i]),
+                ),
               ),
             ),
           ],
         ),
       ),
-      bottomNavigationBar: NavigationBar(
-        height: 64,
-        selectedIndex: currentIndex,
-        onDestinationSelected: (i) => setState(() => _activeTab = navTabs[i]),
-        destinations: navTabs.map(_destinationFor).toList(),
-      ),
+    );
+  }
+}
+
+/// Isolates soft-keyboard [MediaQuery.viewInsetsOf] updates away from [MainShell]
+/// and drives a silky, zero-OpacityLayer slide-out / slide-in so the floating
+/// Liquid Glass dock never collides with a closing IME and never loses live
+/// backdrop refraction mid-transition.
+class _KeyboardAwareDockSlot extends StatefulWidget {
+  final double safeBottom;
+  final double dockHeight;
+  final Widget Function(Listenable repaintListenable) builder;
+
+  const _KeyboardAwareDockSlot({
+    required this.safeBottom,
+    required this.dockHeight,
+    required this.builder,
+  });
+
+  @override
+  State<_KeyboardAwareDockSlot> createState() => _KeyboardAwareDockSlotState();
+}
+
+class _KeyboardAwareDockSlotState extends State<_KeyboardAwareDockSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _revealCtrl;
+  Timer? _restoreDelayTimer;
+  bool _keyboardActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealCtrl = AnimationController(
+      vsync: this,
+      value: 1.0,
+      duration: const Duration(milliseconds: 320),
+      reverseDuration: const Duration(milliseconds: 160),
+    );
+  }
+
+  @override
+  void dispose() {
+    _restoreDelayTimer?.cancel();
+    _revealCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncWithInset(double bottomInset) {
+    if (bottomInset > 2.0) {
+      _restoreDelayTimer?.cancel();
+      _restoreDelayTimer = null;
+      if (!_keyboardActive) {
+        _keyboardActive = true;
+        _revealCtrl.animateBack(0.0, curve: Curves.easeOutCubic);
+      }
+    } else if (bottomInset <= 1.0 && _keyboardActive) {
+      _keyboardActive = false;
+      _restoreDelayTimer?.cancel();
+      // Let Android IME finish its final surface commit & search header collapse
+      // before smoothly gliding the floating glass dock back into view.
+      _restoreDelayTimer = Timer(const Duration(milliseconds: 70), () {
+        if (!mounted || _keyboardActive) return;
+        _revealCtrl.animateTo(1.0, curve: Curves.easeOutQuart);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    _syncWithInset(inset);
+
+    final child = widget.builder(_revealCtrl);
+    final travelDistance =
+        widget.dockHeight + widget.safeBottom + AppTheme.floatingDockMarginBottom + 28.0;
+
+    return AnimatedBuilder(
+      animation: _revealCtrl,
+      child: child,
+      builder: (context, dockChild) {
+        final t = _revealCtrl.value;
+        final isHidden = t <= 0.002;
+        final dy = (1.0 - t) * travelDistance;
+        final scale = 0.94 + 0.06 * t;
+
+        return Visibility(
+          visible: !isHidden,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: false,
+          child: IgnorePointer(
+            ignoring: _keyboardActive || t < 0.85,
+            child: Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform.scale(
+                scale: scale,
+                alignment: Alignment.bottomCenter,
+                child: dockChild,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -4,6 +4,7 @@ import '../../core/app_theme.dart';
 import '../../core/constants.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import 'timetable_screen.dart';
@@ -118,37 +119,41 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
     final error = c.secondClassError;
     final primary = Theme.of(context).colorScheme.primary;
 
-    final headerBar = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          height: ScheduleGridMetrics.headerHeight,
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
-          child: Row(
-            children: [
-              const Text(
-                '中青二课',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              const Spacer(),
-              ShuichiHubButton(controller: c),
-            ],
+    final headerBar = Container(
+      height: ScheduleGridMetrics.headerHeight,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
+      child: Row(
+        children: [
+          const Text(
+            '中青二课',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+            ),
           ),
-        ),
-        Container(height: 1, color: Colors.black.withValues(alpha: 0.06)),
-      ],
+          const Spacer(),
+          ShuichiHubButton(controller: c),
+        ],
+      ),
+    );
+    final headerDivider = Positioned(
+      top: ScheduleGridMetrics.headerHeight,
+      left: 0,
+      right: 0,
+      height: 0.8,
+      child: ColoredBox(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+      ),
     );
 
     if (!isLinked) {
-      return Column(
+      return Stack(
+        clipBehavior: Clip.none,
         children: [
-          headerBar,
-          Expanded(
+          Positioned.fill(
+            top: ScheduleGridMetrics.headerHeight + 0.8,
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
@@ -206,6 +211,14 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
               ),
             ),
           ),
+          headerDivider,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: ScheduleGridMetrics.headerHeight,
+            child: headerBar,
+          ),
         ],
       );
     }
@@ -229,17 +242,23 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
         ? records
         : records.where((r) => r.sourceGroupLabel == activeSource).toList();
 
-    return Column(
+    return Stack(
+      clipBehavior: Clip.none,
       children: [
-        headerBar,
-        Expanded(
+        Positioned.fill(
+          top: ScheduleGridMetrics.headerHeight + 0.8,
           child: ShuichiRefreshWrapper(
             onRefresh: c.syncSecondClass,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.fromLTRB(
+                14,
+                14,
+                14,
+                AppTheme.dockBottomClearance(context),
+              ),
               children: [
-                // 1. Flat Solid-Color Second Class Hero Banner (unified 172px 3-tier geometry, no gradient)
+                // 1. Unified 172px Second Class Hero Banner with Liquid Glass rim
                 Container(
                   constraints:
                       const BoxConstraints(minHeight: AppTheme.heroBannerHeight),
@@ -247,13 +266,18 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
                       const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
                   decoration: BoxDecoration(
                     color: AppTheme.bannerSecondClass,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.28),
+                      width: 1.0,
+                    ),
                     boxShadow: [
                       BoxShadow(
                         color:
-                            AppTheme.bannerSecondClass.withValues(alpha: 0.2),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
+                            AppTheme.bannerSecondClass.withValues(alpha: 0.26),
+                        blurRadius: 18,
+                        spreadRadius: -3,
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
@@ -612,32 +636,24 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
             }),
           ],
 
-          // 3. Switchable 学分明细 | 申报记录
+          // 3. Switchable 学分明细 | 申报记录 (Liquid Glass Segmented Control)
           const SizedBox(height: 4),
           Row(
             children: [
-              SegmentedButton<int>(
-                segments: [
-                  ButtonSegment(
-                    value: 0,
-                    label: Text('学分明细 (${records.length})',
-                        style: const TextStyle(fontSize: 12)),
-                  ),
-                  ButtonSegment(
-                    value: 1,
-                    label: Text('申报记录 (${declarations.length})',
-                        style: const TextStyle(fontSize: 12)),
-                  ),
-                ],
-                selected: {_recordTab},
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              Expanded(
+                child: LiquidSegmentedControl(
+                  height: 34,
+                  compact: true,
+                  accentColor: AppTheme.bannerSecondClass,
+                  selectedIndex: _recordTab,
+                  items: [
+                    LiquidSegmentItem(label: '学分明细 (${records.length})'),
+                    LiquidSegmentItem(label: '申报记录 (${declarations.length})'),
+                  ],
+                  onChanged: (idx) => setState(() => _recordTab = idx),
                 ),
-                onSelectionChanged: (v) => setState(() => _recordTab = v.first),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               TextButton(
                 onPressed: () => _openPortal(
                   url: _recordTab == 0
@@ -824,6 +840,14 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
         ],
       ),
         ),
+      ),
+      headerDivider,
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        height: ScheduleGridMetrics.headerHeight,
+        child: headerBar,
       ),
       ],
     );

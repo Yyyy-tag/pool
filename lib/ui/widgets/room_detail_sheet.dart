@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 
-/// Shows full classroom details and live/cached Venue Timetable (场地课表).
+/// Shows full classroom details and live/cached Venue Timetable (场地课表)
+/// inside a floating Liquid Glass sheet.
 Future<void> showRoomDetailSheet(
   BuildContext context, {
   required AppController controller,
@@ -12,15 +16,9 @@ Future<void> showRoomDetailSheet(
   required int initialWeek,
   required int initialDayOfWeek,
 }) {
-  return showModalBottomSheet<void>(
+  return showLiquidBottomSheet<void>(
     context: context,
-    isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (_) => RepaintBoundary(
       child: _RoomDetailSheet(
         controller: controller,
@@ -64,14 +62,14 @@ class _RoomDetailSheetState extends State<_RoomDetailSheet> {
   bool _loading = true;
   String? _error;
   RoomScheduleData? _schedule;
-  Animation<double>? _routeAnim;
-  bool _initialLoadTriggered = false;
+  int _loadSeq = 0;
 
   @override
   void initState() {
     super.initState();
     _day = widget.initialDayOfWeek;
-    // Fast-path: if already in L1 memory cache, render immediately on Frame 1!
+    // Fast-path: if already in L1 cache (or synthesized from empty-room blocks),
+    // render immediately on Frame 1!
     final cached = widget.controller.peekRoomSchedule(
       room: widget.room,
       week: widget.initialWeek,
@@ -80,63 +78,73 @@ class _RoomDetailSheetState extends State<_RoomDetailSheet> {
     if (cached != null) {
       _schedule = cached;
       _loading = false;
-      _initialLoadTriggered = true;
+      _prefetchAdjacentDay(_day);
+    } else {
+      // Kick off fetch IMMEDIATELY on tap in parallel with sheet slide-up (saves ~300ms!)
+      unawaited(_load(forceRefresh: false, quietInit: true));
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_initialLoadTriggered) return;
-    final anim = ModalRoute.of(context)?.animation;
-    if (anim != _routeAnim) {
-      _routeAnim?.removeStatusListener(_onRouteStatus);
-      _routeAnim = anim;
-      if (anim == null || anim.status == AnimationStatus.completed) {
-        _initialLoadTriggered = true;
-        _load(forceRefresh: false);
-      } else {
-        // Defer disk I/O & HTTP probes until the slide-up animation finishes so
-        // the very first popup open runs at a locked 60/120fps!
-        anim.addStatusListener(_onRouteStatus);
+  void _prefetchAdjacentDay(int fromDay) {
+    final nextDay = fromDay < 7 ? fromDay + 1 : 1;
+    unawaited(
+      widget.controller.prefetchRoomSchedule(
+        room: widget.room,
+        week: widget.initialWeek,
+        dayOfWeek: nextDay,
+      ),
+    );
+  }
+
+  Future<void> _load({
+    bool forceRefresh = false,
+    bool quietInit = false,
+  }) async {
+    final targetDay = _day;
+    final seq = ++_loadSeq;
+
+    if (!forceRefresh) {
+      final hot = widget.controller.peekRoomSchedule(
+        room: widget.room,
+        week: widget.initialWeek,
+        dayOfWeek: targetDay,
+      );
+      if (hot != null) {
+        if (mounted && seq == _loadSeq) {
+          setState(() {
+            _schedule = hot;
+            _loading = false;
+            _error = null;
+          });
+        }
+        _prefetchAdjacentDay(targetDay);
+        return;
       }
     }
-  }
 
-  void _onRouteStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && !_initialLoadTriggered) {
-      _initialLoadTriggered = true;
-      _routeAnim?.removeStatusListener(_onRouteStatus);
-      if (mounted) _load(forceRefresh: false);
+    if (!quietInit && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
     }
-  }
-
-  @override
-  void dispose() {
-    _routeAnim?.removeStatusListener(_onRouteStatus);
-    super.dispose();
-  }
-
-  Future<void> _load({bool forceRefresh = false}) async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
     try {
       final data = await widget.controller.loadRoomSchedule(
         room: widget.room,
         week: widget.initialWeek,
-        dayOfWeek: _day,
+        dayOfWeek: targetDay,
         forceRefresh: forceRefresh,
       );
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() {
           _schedule = data;
           _loading = false;
+          _error = null;
         });
+        _prefetchAdjacentDay(targetDay);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() {
           _error = '获取场地课表失败：$e';
           _loading = false;

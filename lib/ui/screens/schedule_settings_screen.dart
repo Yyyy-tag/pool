@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/calendar_webview_crawler.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import '../widgets/zoom_image_viewer.dart';
@@ -106,11 +107,10 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
     final nameCtrl = TextEditingController(
       text: '自定义${_cfg.customPresets.length + 1}',
     );
-    final name = await showDialog<String>(
+    final name = await showLiquidDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('新建作息预设', style: TextStyle(fontSize: 17)),
+      builder: (context) => LiquidDialogContainer(
+        title: const Text('新建作息预设'),
         content: TextField(
           controller: nameCtrl,
           autofocus: true,
@@ -139,11 +139,10 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
 
   Future<void> _renameOrDeletePreset(SchedulePreset preset) async {
     final nameCtrl = TextEditingController(text: preset.name);
-    final action = await showDialog<String>(
+    final action = await showLiquidDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('编辑预设', style: TextStyle(fontSize: 17)),
+      builder: (context) => LiquidDialogContainer(
+        title: const Text('编辑预设'),
         content: TextField(
           controller: nameCtrl,
           autofocus: true,
@@ -236,7 +235,7 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
     String fmt(int m) =>
         '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
 
-    final apply = await showDialog<bool>(
+    final apply = await showLiquidDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) {
@@ -255,10 +254,8 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
             }
           }
 
-          return AlertDialog(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: const Text('按规则生成作息', style: TextStyle(fontSize: 17)),
+          return LiquidDialogContainer(
+            title: const Text('按规则生成作息'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -383,47 +380,37 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
               ],
             ],
           ),
-          body: Stack(
-            children: [
-              Column(
-                children: [
-                  // Side-by-side Segmented Switch (synchronized with swipeable PageView)
-                  Container(
-                    width: double.infinity,
-                    color: Colors.white,
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-                    child: SizedBox(
-                      height: 36,
-                      child: SegmentedButton<int>(
-                        segments: const [
-                          ButtonSegment(
-                            value: 0,
-                            icon: Icon(Icons.access_time_rounded, size: 15),
-                            label:
-                                Text('作息时间', style: TextStyle(fontSize: 13)),
+          body: ShuichiAmbientBackdrop(
+            child: Stack(
+              children: [
+                Column(
+                  children: [
+                    // Side-by-side Live PageView-Synced Liquid Glass Segmented Switch
+                    Container(
+                      width: double.infinity,
+                      color: Colors.white,
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                      child: LiquidSegmentedControl(
+                        height: 36,
+                        pageController: _pageController,
+                        selectedIndex: _tabIndex,
+                        items: const [
+                          LiquidSegmentItem(
+                            label: '作息时间',
+                            icon: Icons.access_time_rounded,
                           ),
-                          ButtonSegment(
-                            value: 1,
-                            icon:
-                                Icon(Icons.calendar_month_outlined, size: 15),
-                            label:
-                                Text('学校校历', style: TextStyle(fontSize: 13)),
+                          LiquidSegmentItem(
+                            label: '学校校历',
+                            icon: Icons.calendar_month_outlined,
                           ),
                         ],
-                        selected: {_tabIndex},
-                        showSelectedIcon: false,
-                        style: const ButtonStyle(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onSelectionChanged: (v) => _selectTab(v.first),
+                        onChanged: _selectTab,
                       ),
                     ),
-                  ),
-                  Container(
-                    height: 1,
-                    color: Colors.black.withValues(alpha: 0.06),
-                  ),
+                    Container(
+                      height: 0.8,
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                    ),
                   Expanded(
                     child: PageView(
                       key: const ValueKey('schedule_calendar_pager'),
@@ -461,9 +448,10 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
                         _crawlStatus = '';
                       });
                     }
-                  },
-                ),
-            ],
+                    },
+                  ),
+              ],
+            ),
           ),
         );
       },

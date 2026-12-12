@@ -4,9 +4,21 @@ class AppTheme {
   // Campus Water & Electric Blue/Teal palette inspired by HBWE (水利电力)
   static const Color primarySeed = Color(0xFF1565C0);
   static const Color accentTeal = Color(0xFF00897B);
-  static const Color surfaceBg = Color(0xFFF4F7FB);
+  // Spotless clean white-porcelain canvas (zero muddy fog, maximum glass contrast)
+  static const Color surfaceBg = Color(0xFFF7F8FA);
 
-  // Unified flat solid hero banner palette & geometry (high-contrast white text, no gradients)
+  // Floating LiquidBottomTabs dock geometry so scrolling content clears the dock cleanly
+  static const double floatingDockHeight = 62.0;
+  static const double floatingDockMarginBottom = 10.0;
+
+  /// Bottom clearance for scrollable lists / grids flowing behind the floating
+  /// Liquid Glass dock (accounts for system navigation bar inset automatically).
+  static double dockBottomClearance(BuildContext context, {double extra = 18.0}) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    return floatingDockHeight + floatingDockMarginBottom + safeBottom + extra;
+  }
+
+  // Unified hero banner palette & geometry (high-contrast white text, exact 172px tier height)
   static const double heroBannerHeight = 172.0;
   static const Color bannerGrades = Color(0xFF1565C0); // 学业·成绩 (水池主蓝)
   static const Color bannerExams = Color(0xFF00796B); // 学业·考试 (青碧绿)
@@ -22,7 +34,7 @@ class AppTheme {
     Color(0xFF00838F), // Cyan Slate
     Color(0xFF6D4C41), // Earth Brown
     Color(0xFF3949AB), // Royal Indigo
-    Color(0xFFC0CA33), // Lime Olive
+    Color(0xFF9E9D24), // Deep Olive
   ];
 
   static Color colorForCourse(String name) {
@@ -47,62 +59,84 @@ class AppTheme {
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.white,
         foregroundColor: scheme.onSurface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        scrolledUnderElevation: 0.5,
+        scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: scheme.onSurface,
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.2,
+          fontSize: 18.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.25,
         ),
       ),
       cardTheme: CardThemeData(
         color: Colors.white,
-        elevation: 0.5,
-        shadowColor: Colors.black.withValues(alpha: 0.05),
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shadowColor: const Color(0xFF0F172A).withValues(alpha: 0.04),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: Colors.black.withValues(alpha: 0.055)),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+            width: 1.0,
+          ),
         ),
         margin: EdgeInsets.zero,
       ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: Colors.white,
-        elevation: 4,
-        indicatorColor: scheme.primaryContainer,
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
-          );
-        }),
+      dividerTheme: DividerThemeData(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+        thickness: 0.8,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFFF1F5F9),
+        fillColor: Colors.white,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+            width: 1.0,
+          ),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+            width: 1.0,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(color: scheme.primary, width: 1.5),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       ),
       chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        backgroundColor: Colors.white,
+        selectedColor: scheme.primary.withValues(alpha: 0.12),
+        side: BorderSide(color: const Color(0xFF0F172A).withValues(alpha: 0.08)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+          elevation: 0,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.white.withValues(alpha: 0.65),
+          side: BorderSide(color: const Color(0xFF0F294A).withValues(alpha: 0.12)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+        ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: Colors.white,
+        backgroundColor: Colors.white.withValues(alpha: 0.94),
         elevation: 6,
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(999),
           side: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
         ),
         contentTextStyle: const TextStyle(
@@ -126,15 +160,15 @@ class AppTheme {
       cardTheme: CardThemeData(
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
         ),
         margin: EdgeInsets.zero,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide.none,
         ),
       ),

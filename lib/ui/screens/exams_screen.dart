@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import '../widgets/term_picker_sheet.dart';
-import 'cet_webview_screen.dart';
 
 class ExamsScreen extends StatefulWidget {
   final AppController controller;
@@ -28,17 +28,6 @@ class _ExamsScreenState extends State<ExamsScreen> {
     if (picked != null) {
       await widget.controller.changeTimetableAndExamTerm(picked);
     }
-  }
-
-  Future<void> _openCetExamPortal() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => CetWebViewScreen(
-          controller: widget.controller,
-          initialMode: CetPortalMode.exams,
-        ),
-      ),
-    );
   }
 
   @override
@@ -71,34 +60,42 @@ class _ExamsScreenState extends State<ExamsScreen> {
       onRefresh: widget.controller.syncAllRealtime,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(14),
+        padding: EdgeInsets.fromLTRB(
+          14,
+          14,
+          14,
+          AppTheme.dockBottomClearance(context),
+        ),
         children: [
-          // Top Next Exam Countdown Hero (unified 172px flat solid banner)
+          // Top Next Exam Countdown Hero (unified 172px banner with Liquid Glass rim)
           if (nextExam != null) _NextExamBanner(exam: nextExam, now: now),
           if (nextExam != null) const SizedBox(height: 12),
 
-          // Term + CET Official Sync + Segmented Filter Row
+          // Term Picker (tinted LiquidButton glass) + Liquid Segmented Filter Row
           Row(
             children: [
-              Flexible(
-                child: InkWell(
-                  onTap: _pickTerm,
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: Colors.black.withValues(alpha: 0.08),
-                      ),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: LiquidButton(
+                    useBackdropShader: false,
+                    borderRadius: BorderRadius.circular(999),
+                    surfaceColor: AppTheme.bannerExams.withValues(alpha: 0.12),
+                    elevationOpacity: 0.0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 7,
                     ),
+                    onTap: _pickTerm,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.date_range_outlined, size: 15),
-                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.date_range_outlined,
+                          size: 14.5,
+                          color: AppTheme.bannerExams,
+                        ),
+                        const SizedBox(width: 5),
                         Flexible(
                           child: Text(
                             widget.controller
@@ -107,72 +104,37 @@ class _ExamsScreenState extends State<ExamsScreen> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.bannerExams,
                             ),
                           ),
                         ),
-                        const Icon(Icons.expand_more, size: 16),
+                        const SizedBox(width: 2),
+                        const Icon(
+                          Icons.expand_more_rounded,
+                          size: 16,
+                          color: AppTheme.bannerExams,
+                        ),
                       ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
-              InkWell(
-                onTap: _openCetExamPortal,
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: AppTheme.bannerExams.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.translate_rounded,
-                        size: 14,
-                        color: AppTheme.bannerExams,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        '四六级',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.bannerExams,
-                        ),
-                      ),
-                    ],
-                  ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 146,
+                child: LiquidSegmentedControl(
+                  height: 32,
+                  compact: true,
+                  accentColor: AppTheme.bannerExams,
+                  selectedIndex: _tab == 'finished' ? 1 : 0,
+                  items: [
+                    LiquidSegmentItem(label: '待考(${upcoming.length})'),
+                    LiquidSegmentItem(label: '已考(${finished.length})'),
+                  ],
+                  onChanged: (idx) =>
+                      setState(() => _tab = idx == 1 ? 'finished' : 'upcoming'),
                 ),
-              ),
-              const SizedBox(width: 6),
-              SegmentedButton<String>(
-                segments: [
-                  ButtonSegment(
-                    value: 'upcoming',
-                    label: Text('待考(${upcoming.length})',
-                        style: const TextStyle(fontSize: 11.5)),
-                  ),
-                  ButtonSegment(
-                    value: 'finished',
-                    label: Text('已考(${finished.length})',
-                        style: const TextStyle(fontSize: 11.5)),
-                  ),
-                ],
-                selected: {_tab == 'finished' ? 'finished' : 'upcoming'},
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(horizontal: 9),
-                  ),
-                ),
-                onSelectionChanged: (v) => setState(() => _tab = v.first),
               ),
             ],
           ),
@@ -221,12 +183,17 @@ class _NextExamBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       decoration: BoxDecoration(
         color: AppTheme.bannerExams,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.28),
+          width: 1.0,
+        ),
         boxShadow: [
           BoxShadow(
-            color: AppTheme.bannerExams.withValues(alpha: 0.18),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+            color: AppTheme.bannerExams.withValues(alpha: 0.24),
+            blurRadius: 18,
+            spreadRadius: -3,
+            offset: const Offset(0, 8),
           ),
         ],
       ),

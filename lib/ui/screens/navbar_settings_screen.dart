@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../core/app_theme.dart';
+import '../../core/haptics.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../liquid_glass/liquid_glass.dart';
+import '../widgets/shuichi_toast.dart';
 
-/// Interactive simulated bottom NavBar customizer:
-/// - Tap any customizable tab (课表 / 空教室 / 学业 / 二课) to toggle enabled/disabled
-/// - Long-press & drag horizontally to reorder
-/// - "我的" is permanently locked on the far right (2–5 tabs)
+/// Streamlined, WYSIWYG Navigation Bar settings:
+/// 1. Live Liquid Glass bottom bar at top — tap or slide directly to pick default startup tab
+/// 2. Single clean list — toggle visibility with [LiquidToggle] & drag handle to reorder
+/// ("我的" stays anchored on the far right so settings are always reachable.)
 class NavbarSettingsScreen extends StatefulWidget {
   final AppController controller;
 
@@ -21,7 +24,6 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
   late List<AppTabId> _order; // customizable tabs (excludes profile)
   late Set<AppTabId> _enabled; // enabled subset of _order (1..4 items)
   late AppTabId _defaultTab;
-  AppTabId? _draggingTab;
 
   @override
   void initState() {
@@ -43,7 +45,8 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
 
   Future<void> _persist() async {
     final active = _activeNavTabs;
-    final nextDefault = active.contains(_defaultTab) ? _defaultTab : active.first;
+    final nextDefault =
+        active.contains(_defaultTab) ? _defaultTab : active.first;
     setState(() => _defaultTab = nextDefault);
 
     await widget.controller.updateUiPreferences(
@@ -55,52 +58,40 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
     );
   }
 
-  void _toggleTab(AppTabId tab) {
-    HapticFeedback.selectionClick();
+  void _setTabEnabled(AppTabId tab, bool enabled) {
+    if (enabled == _enabled.contains(tab)) return;
+    if (!enabled && _enabled.length <= 1) {
+      ShuichiToast.show(
+        context,
+        '底栏至少保留一个功能页',
+        tone: ShuichiToastTone.warning,
+        duration: const Duration(milliseconds: 1400),
+      );
+      return;
+    }
+    // LiquidToggle itself emits the single haptic tick on state change.
     setState(() {
-      if (_enabled.contains(tab)) {
-        if (_enabled.length <= 1) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(
-                content: Text('至少保留一个功能页'),
-                duration: Duration(milliseconds: 1100),
-              ),
-            );
-          return;
-        }
-        _enabled.remove(tab);
-      } else {
-        if (_enabled.length >= 4) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(
-                content: Text('底栏最多显示 5 项，请先取消一项'),
-                duration: Duration(milliseconds: 1200),
-              ),
-            );
-          return;
-        }
+      if (enabled) {
         _enabled.add(tab);
+      } else {
+        _enabled.remove(tab);
       }
     });
     _persist();
   }
 
-  void _moveTab(AppTabId dragged, int targetIndex) {
-    final oldIndex = _order.indexOf(dragged);
-    if (oldIndex == -1 || oldIndex == targetIndex) return;
-    HapticFeedback.lightImpact();
+  void _onReorderItem(int oldIndex, int newIndex) {
+    if (oldIndex == newIndex) return;
+    ShuichiHaptics.tick();
     setState(() {
-      _order.removeAt(oldIndex);
-      _order.insert(targetIndex, dragged);
+      final moved = _order.removeAt(oldIndex);
+      _order.insert(newIndex, moved);
     });
     _persist();
   }
 
   Future<void> _resetDefaults() async {
+    ShuichiHaptics.tick();
     const def = UiPreferences();
     await widget.controller.updateUiPreferences(
       widget.controller.uiPrefs.copyWith(
@@ -110,6 +101,14 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
       ),
     );
     setState(_loadFromPrefs);
+    if (mounted) {
+      ShuichiToast.show(
+        context,
+        '已恢复默认导航布局',
+        tone: ShuichiToastTone.success,
+        duration: const Duration(milliseconds: 1400),
+      );
+    }
   }
 
   IconData _iconFor(AppTabId tab, {bool filled = true}) => switch (tab) {
@@ -128,13 +127,23 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
             filled ? Icons.person_rounded : Icons.person_outline_rounded,
       };
 
+  Color _accentFor(AppTabId tab) => switch (tab) {
+        AppTabId.timetable => AppTheme.primarySeed,
+        AppTabId.emptyRoom => AppTheme.accentTeal,
+        AppTabId.academics => AppTheme.bannerGrades,
+        AppTabId.secondClass => AppTheme.bannerSecondClass,
+        AppTabId.profile => AppTheme.primarySeed,
+      };
+
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final primaryContainer = Theme.of(context).colorScheme.primaryContainer;
     final activeTabs = _activeNavTabs;
+    final defaultIdx =
+        activeTabs.indexOf(_defaultTab).clamp(0, activeTabs.length - 1);
 
     return Scaffold(
+      backgroundColor: AppTheme.surfaceBg,
       appBar: AppBar(
         title: const Text('首页与底部导航'),
         actions: [
@@ -145,12 +154,13 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
+          // 1. Live WYSIWYG Liquid Glass Bottom Bar — tap/slide directly to pick default startup tab
           Row(
             children: [
               const Text(
-                '编辑导航栏',
+                '默认首页与预览',
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
@@ -158,215 +168,68 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
                 ),
               ),
               const Spacer(),
-              const Text(
-                '点按启停 · 长按拖拽',
-                style: TextStyle(fontSize: 11.5, color: Colors.black45),
+              Text(
+                '点按或滑动设默认：${_defaultTab.label}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: primary,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-
+          // Non-clipping elevated stage so live GLSL LiquidBottomTabs renders
+          // identically to MainShell (zero ClipRRect backdrop cutoff band!)
           Container(
-            padding: const EdgeInsets.fromLTRB(6, 14, 6, 12),
+            padding: const EdgeInsets.fromLTRB(12, 18, 12, 14),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: Colors.black.withValues(alpha: 0.07)),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.065),
+              ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.04),
                   blurRadius: 14,
-                  offset: const Offset(0, 6),
+                  spreadRadius: -2,
+                  offset: const Offset(0, 5),
                 ),
               ],
             ),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    ...List.generate(_order.length, (idx) {
-                      final tab = _order[idx];
-                      final isEnabled = _enabled.contains(tab);
-                      final isBeingDragged = _draggingTab == tab;
-
-                      return Expanded(
-                        child: DragTarget<AppTabId>(
-                          onWillAcceptWithDetails: (details) {
-                            if (details.data != tab) {
-                              _moveTab(details.data, idx);
-                            }
-                            return true;
-                          },
-                          builder: (context, _, _) {
-                            return LongPressDraggable<AppTabId>(
-                              data: tab,
-                              axis: Axis.horizontal,
-                              delay: const Duration(milliseconds: 200),
-                              hapticFeedbackOnStart: true,
-                              onDragStarted: () =>
-                                  setState(() => _draggingTab = tab),
-                              onDragEnd: (_) =>
-                                  setState(() => _draggingTab = null),
-                              feedback: Material(
-                                color: Colors.transparent,
-                                child: Container(
-                                  width: 60,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 8,
-                                    horizontal: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: primary,
-                                    borderRadius: BorderRadius.circular(14),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: primary.withValues(alpha: 0.35),
-                                        blurRadius: 12,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(_iconFor(tab),
-                                          size: 20, color: Colors.white),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        tab.label,
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              child: GestureDetector(
-                                onTap: () => _toggleTab(tab),
-                                child: AnimatedOpacity(
-                                  duration: const Duration(milliseconds: 160),
-                                  opacity: isBeingDragged ? 0.25 : 1.0,
-                                  child: Container(
-                                    margin: const EdgeInsets.symmetric(
-                                      horizontal: 2,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                      horizontal: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isEnabled
-                                          ? primaryContainer.withValues(
-                                              alpha: 0.65)
-                                          : const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(13),
-                                      border: Border.all(
-                                        color: isEnabled
-                                            ? primary.withValues(alpha: 0.35)
-                                            : Colors.black
-                                                .withValues(alpha: 0.08),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          _iconFor(tab, filled: isEnabled),
-                                          size: 20,
-                                          color: isEnabled
-                                              ? primary
-                                              : Colors.black26,
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          tab.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: isEnabled
-                                                ? FontWeight.w800
-                                                : FontWeight.w500,
-                                            color: isEnabled
-                                                ? primary
-                                                : Colors.black38,
-                                            decoration: isEnabled
-                                                ? null
-                                                : TextDecoration.lineThrough,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      );
-                    }),
-
-                    // Far right: "我的" permanently locked
-                    Expanded(
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 8,
-                          horizontal: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(13),
-                        ),
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          alignment: Alignment.center,
-                          children: [
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _iconFor(AppTabId.profile),
-                                  size: 20,
-                                  color: Colors.black54,
-                                ),
-                                const SizedBox(height: 3),
-                                const Text(
-                                  '我的',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.black54,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Positioned(
-                              top: -3,
-                              right: 1,
-                              child: Icon(
-                                Icons.lock_outline_rounded,
-                                size: 10,
-                                color: Colors.black38,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
                 Container(
-                  width: 84,
-                  height: 4,
+                  padding: const EdgeInsets.fromLTRB(8, 14, 8, 14),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(4),
+                    color: const Color(0xFFF3F6FA),
+                    borderRadius: BorderRadius.circular(22),
                   ),
+                  child: LiquidBottomTabs(
+                    items: activeTabs
+                        .map(
+                          (tab) => LiquidTabItem(
+                            icon: _iconFor(tab, filled: false),
+                            selectedIcon: _iconFor(tab, filled: true),
+                            label: tab.label,
+                            accentColor: _accentFor(tab),
+                          ),
+                        )
+                        .toList(),
+                    selectedIndex: defaultIdx,
+                    accentColor: _accentFor(_defaultTab),
+                    height: AppTheme.floatingDockHeight,
+                    onSelected: (idx) {
+                      setState(() => _defaultTab = activeTabs[idx]);
+                      _persist();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '高亮项即为启动时默认进入的首页',
+                  style: TextStyle(fontSize: 11.5, color: Colors.black45),
                 ),
               ],
             ),
@@ -374,100 +237,215 @@ class _NavbarSettingsScreenState extends State<NavbarSettingsScreen> {
 
           const SizedBox(height: 22),
 
-          const Text(
-            '默认首页',
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: Colors.black54,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: activeTabs.map((tab) {
-                  final selected = _defaultTab == tab;
-                  return ChoiceChip(
-                    avatar: Icon(
-                      _iconFor(tab),
-                      size: 16,
-                      color: selected ? primary : Colors.black54,
-                    ),
-                    label: Text(
-                      tab.label,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    selected: selected,
-                    onSelected: (_) {
-                      setState(() => _defaultTab = tab);
-                      _persist();
-                    },
-                  );
-                }).toList(),
+          // 2. Single Intuitive List: Show/Hide Toggle + Direct Drag Reorder
+          const Row(
+            children: [
+              Text(
+                '页面显示与顺序',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.black54,
+                ),
               ),
-            ),
-          ),
-
-          const SizedBox(height: 22),
-
-          const Text(
-            '实际底栏预览',
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: Colors.black54,
-            ),
+              Spacer(),
+              Text(
+                '开关显示 · 拖动排序',
+                style: TextStyle(fontSize: 11.5, color: Colors.black45),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: Colors.black.withValues(alpha: 0.07)),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-            child: Row(
-              children: activeTabs.map((tab) {
-                final isDefault = tab == _defaultTab;
-                return Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+          LiquidGlassCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  proxyDecorator: (child, index, animation) => Material(
+                    color: Colors.white,
+                    elevation: 6,
+                    shadowColor: primary.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(16),
+                    child: child,
+                  ),
+                  itemCount: _order.length,
+                  onReorderItem: _onReorderItem,
+                  itemBuilder: (context, index) {
+                    final tab = _order[index];
+                    final isEnabled = _enabled.contains(tab);
+                    final isDefault = _defaultTab == tab;
+                    final accent = _accentFor(tab);
+
+                    return Column(
+                      key: ValueKey('nav_row_${tab.name}'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.11),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: Icon(
+                                  _iconFor(tab, filled: true),
+                                  size: 19,
+                                  color: accent,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      tab.label,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                    if (isDefault) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: primary.withValues(alpha: 0.10),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          '默认首页',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: primary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              LiquidToggle(
+                                value: isEnabled,
+                                activeColor: accent,
+                                onChanged: (v) => _setTabEnabled(tab, v),
+                              ),
+                              const SizedBox(width: 10),
+                              ReorderableDragStartListener(
+                                index: index,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(6),
+                                  child: Icon(
+                                    Icons.drag_handle_rounded,
+                                    size: 20,
+                                    color: Colors.black38,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1, indent: 60, endIndent: 14),
+                      ],
+                    );
+                  },
+                ),
+
+                // Locked "我的" row
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
-                        ),
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
-                          color: isDefault
-                              ? primaryContainer
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(14),
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(11),
                         ),
                         child: Icon(
-                          _iconFor(tab, filled: isDefault),
-                          size: 21,
-                          color: isDefault ? primary : Colors.black54,
+                          _iconFor(AppTabId.profile),
+                          size: 19,
+                          color: Colors.black54,
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        tab.label,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight:
-                              isDefault ? FontWeight.w800 : FontWeight.w500,
-                          color: isDefault ? primary : Colors.black54,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            const Text(
+                              '我的',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            if (_defaultTab == AppTabId.profile) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: primary.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '默认首页',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
+                      ),
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.lock_outline_rounded,
+                            size: 13.5,
+                            color: Colors.black38,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            '固定在最右侧',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black45,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                );
-              }).toList(),
+                ),
+              ],
             ),
           ),
         ],

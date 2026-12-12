@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../core/haptics.dart';
+import '../liquid_glass/liquid_glass.dart';
 
 void _triggerWeekTickHaptic() => ShuichiHaptics.tick();
 
-/// Compact, translucent bottom sheet with a tactile haptic week slider (1–20).
-/// Calls [onWeekChanged] immediately as the user drags so the timetable or
-/// empty-room weekday header behind the sheet updates in real time.
+/// Compact, floating Liquid Glass bottom sheet with Kyant0's magnifying
+/// chromatic-droplet [LiquidSlider] (1–20 weeks).
+/// Uses a scoped [ValueNotifier] so continuous dragging NEVER rebuilds the
+/// sheet or [LiquidSlider] subtree — keeping drags locked at 120fps while the
+/// timetable or empty-room weekday header behind the glass updates live.
 Future<void> showWeekSliderSheet(
   BuildContext context, {
   required int initialWeek,
@@ -15,14 +18,10 @@ Future<void> showWeekSliderSheet(
   required ValueChanged<int> onWeekChanged,
   int totalWeeks = 20,
 }) async {
-  await showModalBottomSheet<void>(
+  await showLiquidBottomSheet<void>(
     context: context,
-    showDragHandle: true,
-    barrierColor: Colors.black.withValues(alpha: 0.14),
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
+    barrierColor: const Color(0xFF0F172A).withValues(alpha: 0.14),
+    tintColor: const Color(0xE2FFFFFF),
     builder: (ctx) => _WeekSliderSheetBody(
       initialWeek: initialWeek.clamp(1, totalWeeks),
       currentWeek: currentWeek.clamp(1, totalWeeks),
@@ -53,18 +52,24 @@ class _WeekSliderSheetBody extends StatefulWidget {
 }
 
 class _WeekSliderSheetBodyState extends State<_WeekSliderSheetBody> {
-  late int _week;
+  late final ValueNotifier<int> _weekNotifier;
 
   @override
   void initState() {
     super.initState();
-    _week = widget.initialWeek;
+    _weekNotifier = ValueNotifier<int>(widget.initialWeek);
+  }
+
+  @override
+  void dispose() {
+    _weekNotifier.dispose();
+    super.dispose();
   }
 
   void _selectWeek(int next) {
     final clamped = next.clamp(1, widget.totalWeeks);
-    if (clamped == _week) return;
-    setState(() => _week = clamped);
+    if (clamped == _weekNotifier.value) return;
+    _weekNotifier.value = clamped;
     _triggerWeekTickHaptic();
     widget.onWeekChanged(clamped);
   }
@@ -78,72 +83,76 @@ class _WeekSliderSheetBodyState extends State<_WeekSliderSheetBody> {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final isCurrent = _week == widget.currentWeek;
 
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+        padding: const EdgeInsets.fromLTRB(18, 2, 18, 18),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                Text(
-                  '第$_week周',
-                  key: const ValueKey('week_slider_label'),
-                  style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w900,
-                    color: primary,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _weekDateRange(_week),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black45,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (isCurrent)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: primary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '本周',
+            // Header row reacts exclusively to _weekNotifier without rebuilding slider
+            ValueListenableBuilder<int>(
+              valueListenable: _weekNotifier,
+              builder: (context, week, _) {
+                final isCurrent = week == widget.currentWeek;
+                return Row(
+                  children: [
+                    Text(
+                      '第$week周',
+                      key: const ValueKey('week_slider_label'),
                       style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
                         color: primary,
+                        letterSpacing: -0.3,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                  )
-                else
-                  Material(
-                    color: primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => _selectWeek(widget.currentWeek),
-                      child: Padding(
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _weekDateRange(week),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black45,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (isCurrent)
+                      Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
+                          vertical: 4.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: primary.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '本周',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: primary,
+                          ),
+                        ),
+                      )
+                    else
+                      LiquidButton(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
                           vertical: 5,
                         ),
+                        useBackdropShader: false,
+                        surfaceColor: primary.withValues(alpha: 0.12),
+                        elevationOpacity: 0.0,
+                        enableHaptics: false,
+                        onTap: () => _selectWeek(widget.currentWeek),
                         child: Text(
                           '回本周',
                           style: TextStyle(
@@ -153,78 +162,82 @@ class _WeekSliderSheetBodyState extends State<_WeekSliderSheetBody> {
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 12),
             Row(
               children: [
-                _StepWeekButton(
-                  icon: Icons.remove_rounded,
-                  enabled: _week > 1,
-                  onTap: () => _selectWeek(_week - 1),
+                ValueListenableBuilder<int>(
+                  valueListenable: _weekNotifier,
+                  builder: (_, week, _) => _StepWeekButton(
+                    icon: Icons.remove_rounded,
+                    enabled: week > 1,
+                    onTap: () => _selectWeek(week - 1),
+                  ),
                 ),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 6,
-                      activeTrackColor: primary,
-                      inactiveTrackColor: primary.withValues(alpha: 0.13),
-                      activeTickMarkColor: Colors.white.withValues(alpha: 0.65),
-                      inactiveTickMarkColor: primary.withValues(alpha: 0.25),
-                      thumbColor: primary,
-                      overlayColor: primary.withValues(alpha: 0.14),
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 11,
-                        elevation: 2,
-                      ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 20,
-                      ),
-                      tickMarkShape: const RoundSliderTickMarkShape(
-                        tickMarkRadius: 1.5,
-                      ),
-                    ),
-                    child: Slider(
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _weekNotifier,
+                    builder: (_, week, _) => LiquidSlider(
                       key: const ValueKey('week_slider_control'),
-                      value: _week.toDouble(),
+                      value: week.toDouble(),
                       min: 1,
                       max: widget.totalWeeks.toDouble(),
                       divisions: widget.totalWeeks - 1,
+                      accentColor: primary,
                       onChanged: (v) => _selectWeek(v.round()),
                     ),
                   ),
                 ),
-                _StepWeekButton(
-                  icon: Icons.add_rounded,
-                  enabled: _week < widget.totalWeeks,
-                  onTap: () => _selectWeek(_week + 1),
+                const SizedBox(width: 12),
+                ValueListenableBuilder<int>(
+                  valueListenable: _weekNotifier,
+                  builder: (_, week, _) => _StepWeekButton(
+                    icon: Icons.add_rounded,
+                    enabled: week < widget.totalWeeks,
+                    onTap: () => _selectWeek(week + 1),
+                  ),
                 ),
               ],
             ),
+            const SizedBox(height: 2),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 42),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: const [1, 5, 10, 15, 20].map((mark) {
-                  final active = _week == mark;
-                  final isCurMark = widget.currentWeek == mark;
-                  return Text(
-                    isCurMark ? '$mark·今' : '$mark周',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: active || isCurMark
-                          ? FontWeight.w800
-                          : FontWeight.w500,
-                      color: active
-                          ? primary
-                          : isCurMark
-                              ? primary.withValues(alpha: 0.72)
-                              : Colors.black38,
-                    ),
-                  );
-                }).toList(),
+              padding: const EdgeInsets.symmetric(horizontal: 46),
+              child: ValueListenableBuilder<int>(
+                valueListenable: _weekNotifier,
+                builder: (_, week, _) => Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: const [1, 5, 10, 15, 20].map((mark) {
+                    final active = week == mark;
+                    final isCurMark = widget.currentWeek == mark;
+                    return GestureDetector(
+                      onTap: () => _selectWeek(mark),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          isCurMark ? '$mark·今' : '$mark周',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: active || isCurMark
+                                ? FontWeight.w800
+                                : FontWeight.w500,
+                            color: active
+                                ? primary
+                                : isCurMark
+                                    ? primary.withValues(alpha: 0.72)
+                                    : Colors.black38,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
               ),
             ),
           ],
@@ -248,23 +261,22 @@ class _StepWeekButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    return Material(
-      color: enabled
-          ? primary.withValues(alpha: 0.08)
+    return LiquidButton(
+      width: 34,
+      height: 34,
+      padding: EdgeInsets.zero,
+      borderRadius: BorderRadius.circular(12),
+      useBackdropShader: false,
+      enableHaptics: false,
+      elevationOpacity: 0.0,
+      surfaceColor: enabled
+          ? primary.withValues(alpha: 0.11)
           : Colors.black.withValues(alpha: 0.04),
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: enabled ? onTap : null,
-        child: SizedBox(
-          width: 34,
-          height: 34,
-          child: Icon(
-            icon,
-            size: 18,
-            color: enabled ? primary : Colors.black26,
-          ),
-        ),
+      onTap: enabled ? onTap : null,
+      child: Icon(
+        icon,
+        size: 18,
+        color: enabled ? primary : Colors.black26,
       ),
     );
   }

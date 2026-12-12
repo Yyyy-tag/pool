@@ -2,11 +2,11 @@
 
 > 面向 **河北水利电力学院 (HBWE)** 的一体化极简校园 App（Flutter Android + iOS）。
 >
-> - **当前版本**：`v2.1.23+30`（2026-12-11）
+> - **当前版本**：`v2.1.24+31`（2026-12-12）
 > - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`（**协作约定**：每次修改先本地验证与构建，经用户明确确认后再推送 GitHub 与发版）
 > - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、用户总量展示与设备明细清理、近半年日活热力图、可视化全局设置与一键镜像检测）
 > - **工程目录**：`D:\Gemini workplace\hbwe_jwxt`
-> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.23.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM 替代 `flutter_secure_storage`/JNI/Tink + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
+> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.24.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM + Impeller GLSL 液态玻璃着色器 + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
 > - **设计原图**：`D:\Gemini workplace\hbwe_jwxt\design_assets\`
 > - **彩蛋源素材**：`D:\Gemini workplace\oiia_cat_loop\oiia_cat_loop_transparent.webm`（当前启用原版正常实现：`assets/easter_egg/oiia_loop.ogg` + `MediaPlayer` + 84 帧 `Ticker`；无限旋转版音频归档于 `D:\Gemini workplace\oiia_cat_loop\oiia_spin_loop.wav`）
 
@@ -14,10 +14,17 @@
 
 ## 1. 核心设计规范（后续开发务必严格保持）
 
-- **Less is More**：极简克制，不放多余解释文案、输入提示示例或免责声明；设置项仅保留简洁标题与右侧状态值。
-- **纯色块 Banner + 纯白内容卡片语言**：
-  - 全局画布 `#F4F7FB`，内容卡片纯白 `#FFFFFF` + 细腻浅灰描边。
-  - 学业·成绩（`#1565C0`）、学业·考试（`#00796B`）、中青二课（`#5E35B1`）顶部 Hero Banner 统一为 **`172px` 三段式无渐变纯色块** + 白色文字与半透明白胶囊（`AppTheme.heroBannerHeight`）。
+- **Less is More × Liquid Glass（移植 `Kyant0/AndroidLiquidGlass` 光学与物理引擎）**：
+  - 极简克制，不放多余解释文案、输入提示示例或免责声明；设置项仅保留简洁标题与右侧状态值。
+  - **纯白干净画布 + 统一设计语言**：全局还原纯白清爽画布（`AppTheme.surfaceBg = #F7F8FA`，无彩色雾状底纹；课表柔光卡片已针对纯白背景重做微渐变+描边高对比度适配）；学业·成绩（`#1565C0`）、学业·考试（`#3949AB`）、中青二课（`#5E35B1`）顶部 Hero Banner 严格保持 **`172px` 三段式几何**（`AppTheme.heroBannerHeight`）。
+  - **单 Pass Impeller GLSL 液态玻璃管线**：`shaders/liquid_glass.frag` + `lib/ui/liquid_glass/` 完整实现 `RoundedRectSDF`、`circleMap` 凸透镜折射、角落微色散、32-tap 黄金角 Vogel 螺旋高斯磨砂、色彩鲜活度 `vibrancy`、立体内外弯月面与 45° 双向 Fresnel 镜面高光；单 Ticker 240Hz 弹簧与 `easeOutQuart` 缓出曲线引擎（`liquid_glass_physics.dart`）驱动零死区 0px-slop 原始指针跟手。
+  - **关键 Impeller `ImageFilter.shader` 工程红线（后续务必严守）**：
+    1. 严禁使用 `ImageFilter.compose(outer: shader, inner: blur)`（Impeller 下采样会导致弹窗开关闪烁与底部灰条），统一使用纯单 Pass `ImageFilter.shader` 或纯硬件高斯磨砂 `useShader: false`。
+    2. 严禁在着色器驱动的 `LiquidGlassSurface` 外层套 `Transform.scale / Transform.translate`（会导致 Impeller 背景采样 UV 偏移）；缩放与位移必须通过 `Stack` 直接子级 `Positioned(left, top, width, height)` 或内边距动画完成。
+    3. `LiquidGlassSurface` 已将 `BackdropFilterLayer` 解耦至 `Stack` 底层独立叶子节点（非嵌套），并自动监听 `ModalRoute.of(context)?.animation` 与全部祖先 `ScrollableState.position`（解决弹窗内分段条/开关、路由滑动与嵌套滚动容器坐标偏移）。
+  - **组件分工**：底部悬浮底栏外框采用统一柔滑硬件磨砂玻璃（`useShader: false`，零重影零边缘扭曲），按压/拖曳浮层水滴与分段选择（`饱满|柔光`、`成绩|考试`、`作息|校历`、`待考|已考`）、`LiquidToggle`、下拉刷新/同步/Toast 立体果冻胶囊（`LiquidJellyPill`）、弹窗/对话框保持真实 GLSL 液态折射；周次滑动条 `LiquidSlider` 使用晶透水滴模式（`useShader: false`）；各主页 `44px` 顶栏在 `Stack` 顶层后绘制，确保「此刻空闲」「回本周」「水池标」拖曳时浮于星期栏上方。
+  - **空教室场地课表提速**：会话级缓存 Tier-1 接口探测结果并并行竞速、0ms 复用已缓存 L1/L2 空教室数据并仅并行补探缺失时段、单飞去重 + 邻日预热。
+  - **导航栏精简设置**：合并为实时可交互底栏预览（点按/滑动设默认首页）+ 单列表 `LiquidToggle`（单次震动、切换不让整行变暗）+ 拖拽排序；考试页移除顶栏「四六级」按钮，学期选择沿用同款靛蓝半透果冻 `LiquidButton`。
 - **全板块统一 `44px` 顶栏与「池」按钮**：
   - 5 个主板块（课表 / 空教室 / 学业 / 二课 / 我的）顶栏严格 `44px`，右上角固定像素位置放置汉字按钮「池」（`lib/ui/widgets/shuichi_hub_button.dart`），切换板块 0.0px 零抖动。
   - 点击「池」呼出水池中心 Sheet（GitHub 开源仓库 `Yyyy-tag/pool`、问题反馈与建议、应用内直下更新、可选校园公告、脱敏诊断日志一键复制）；客户端内置 `HubCloudService`（Cloudflare Worker + D1 SQLite 与 GitHub Releases 双模式）与 `AppUpdateService` + `AppUpdateDialog` + Android 原生 `cn.edu.hbwe.shuichi/updater`（应用内流式下载进度/网速显示、镜像失效自动回退 GitHub 原链、APK 魔数与体积校验、本地缓存复用、未知来源权限引导与返回自动拉起系统安装器）。
@@ -116,9 +123,12 @@ lib/
 │   └── zq2ke_client.dart             # 中青二课 API 客户端
 ├── state/
 │   └── app_controller.dart           # 全局 ChangeNotifier 状态控制器
-└── ui/
-    ├── screens/                      # main_shell / timetable / empty_room / academics / grades / exams / second_class / profile / schedule_settings / webview_portal / zq2ke_webview / cet_webview / navbar_settings / login
-    └── widgets/                      # shuichi_hub_button / shuichi_refresh_wrapper / sync_status_bar / shuichi_web_helpers / zoom_image_viewer / term_picker_sheet / room_detail_sheet / oiia_cat_easter_egg / captcha_dialog
+├── ui/
+│   ├── liquid_glass/                 # Kyant0 液态玻璃引擎（shader/physics/surface/bottom_tabs/button/slider/toggle/segmented/sheet_dialog/ambient_backdrop）
+│   ├── screens/                      # main_shell / timetable / empty_room / academics / grades / exams / second_class / profile / schedule_settings / webview_portal / zq2ke_webview / cet_webview / navbar_settings / login
+│   └── widgets/                      # shuichi_hub_button / shuichi_refresh_wrapper / sync_status_bar / shuichi_web_helpers / zoom_image_viewer / term_picker_sheet / room_detail_sheet / oiia_cat_easter_egg / captcha_dialog
+shaders/
+└── liquid_glass.frag                 # Impeller GPU 液态玻璃片元着色器（SDF 凸透镜折射 + 7 波段色散 + 模糊 + 镜面高光）
 ```
 
 ---
@@ -134,7 +144,7 @@ flutter --suppress-analytics --no-version-check build apk --release --target-pla
 ```
 
 - `android/gradle.properties` 已配置 `kotlin.incremental=false`，避免 C/D 跨盘符增量缓存报错。
-- 截至 `v2.1.20+27`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **28 / 28 全部通过**。
+- 截至 `v2.1.24+31`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **38 / 38 全部通过**。
 
 ## 5. 云端扩展与后续运维
 - **Cloudflare Worker + D1 SQLite 云服务（`worker/` + `docs/CLOUDFLARE_D1_GUIDE.md`）**：已完整实现 D1 建表迁移（`installs` / `daily_active` / `feedbacks` / `releases` / `announcements` / `remote_config` / `rate_limits`）、边缘缓存更新检查、匿名日活统计、免账号应用内反馈（可选自动转发 GitHub Issue）及 GitHub Actions 自动部署工作流（`.github/workflows/deploy-worker.yml`）。配置 Cloudflare `D1 database_id`、Secrets 与自定义域名，并在构建或 GitHub Variables 中注入 `SHUICHI_API_BASE` 即可启用完整云端能力。
