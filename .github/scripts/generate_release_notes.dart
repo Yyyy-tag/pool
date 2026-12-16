@@ -1,11 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
-/// Generates concise, categorized Chinese GitHub Release notes by comparing the
-/// target release tag against the immediately preceding `v*` release tag.
+/// Generates ultra-concise single-line Chinese GitHub Release notes listing
+/// only the main updates between the previous `v*` tag and the target tag.
 ///
 /// Usage:
 ///   dart run .github/scripts/generate_release_notes.dart \
-///     --tag v2.1.23 --repo Yyyy-tag/pool --apk dist/shuichi-v2.1.23.apk --out dist/RELEASE_NOTES.md
+///     --tag v2.1.25 --repo Yyyy-tag/pool --out dist/RELEASE_NOTES.md
 void main(List<String> args) {
   final opts = _parseArgs(args);
   final tag = opts['tag'] ?? '';
@@ -14,19 +15,8 @@ void main(List<String> args) {
     exitCode = 2;
     return;
   }
-  final repo = opts['repo'] ??
-      Platform.environment['GITHUB_REPOSITORY'] ??
-      'Yyyy-tag/pool';
-  final apkPath = opts['apk'] ?? '';
   final outPath = opts['out'] ?? '';
-  final shaPath = opts['sha'] ?? '';
-
-  final notes = _buildNotes(
-    tag: tag,
-    repo: repo,
-    apkFile: apkPath.isNotEmpty ? File(apkPath) : null,
-    shaFile: shaPath.isNotEmpty ? File(shaPath) : null,
-  );
+  final notes = _buildNotes(tag: tag);
 
   if (outPath.isNotEmpty) {
     final outFile = File(outPath);
@@ -49,7 +39,12 @@ Map<String, String> _parseArgs(List<String> args) {
 }
 
 String _runGit(List<String> args) {
-  final res = Process.runSync('git', args);
+  final res = Process.runSync(
+    'git',
+    args,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (res.exitCode != 0) return '';
   return (res.stdout ?? '').toString().trim();
 }
@@ -90,172 +85,102 @@ String _findPreviousTag(String targetTag) {
   return older.isNotEmpty ? older.first : '';
 }
 
-String _classifyItem(String text, {String commitPrefix = ''}) {
-  final low = text.toLowerCase();
-  final pref = commitPrefix.toLowerCase();
-  const fixKeys = [
-    'fix',
-    'bug',
-    'race',
-    'crash',
-    'conflict',
-    'dedup',
-    'flash',
-    '修复',
-    '解决',
-    '竞态',
-    '闪',
-    '冲突',
-    '遮挡',
-    '异常',
-    '去重',
-    '防重',
-  ];
-  const perfKeys = [
-    'perf',
-    'speed',
-    'fast',
-    'cold start',
-    'jank',
-    'size',
-    'shrink',
-    'compress',
-    'cache',
-    'smooth',
-    '优化',
-    '提速',
-    '加速',
-    '冷启动',
-    '掉帧',
-    '体积',
-    '压缩',
-    '缓存',
-    '流畅',
-  ];
-  const featKeys = [
-    'feat',
-    'add',
-    'support',
-    'updater',
-    'haptic',
-    'toast',
-    'red dot',
-    'slider',
-    'heatmap',
-    'changelog',
-    '新增',
-    '支持',
-    '添加',
-    '上线',
-    '震动',
-    '红点',
-    '应用内',
-    '安装器',
-    '热力图',
-    '滑动条',
-    '悬浮',
-    '总结',
-    '自动',
-  ];
-  if (pref == 'fix' || fixKeys.any(low.contains)) return 'fix';
-  if (pref == 'perf' || perfKeys.any(low.contains)) return 'perf';
-  if (pref == 'feat' || featKeys.any(low.contains)) return 'feat';
-  return 'other';
-}
-
 final List<(RegExp, String)> _phraseMap = [
-  (RegExp(r'\bin-app APK updater\b', caseSensitive: false), '应用内直下更新与原生系统安装器'),
-  (RegExp(r'\bhub unread dot\b', caseSensitive: false), '右上角「池」未读红点提醒（打开即消）'),
-  (RegExp(r'\bfloating toast\b', caseSensitive: false), '轻量化顶部悬浮 Toast 提示'),
-  (RegExp(r'\bempty-room race fix\b', caseSensitive: false), '修复空教室快切日期/时段竞态问题'),
-  (RegExp(r'\bempty-room\b', caseSensitive: false), '空教室查询与切换体验'),
-  (RegExp(r'\bdashboard device dedup\b', caseSensitive: false), '后台看板用户总量统计与设备去重'),
+  (RegExp(r'\bin-app APK updater\b', caseSensitive: false), '应用内直下更新与自动安装'),
+  (RegExp(r'\bhub unread dot\b', caseSensitive: false), '右上角「池」未读红点提醒'),
+  (RegExp(r'\bfloating toast\b', caseSensitive: false), '顶部轻量化悬浮提示'),
+  (RegExp(r'\bempty-room race fix\b', caseSensitive: false), '修复空教室快切日期时段竞态问题'),
+  (RegExp(r'\bempty-room\b', caseSensitive: false), '空教室查询体验'),
+  (RegExp(r'\bdashboard device dedup\b', caseSensitive: false), '后台看板设备统计去重'),
   (RegExp(r'\bhaptic week slider\b', caseSensitive: false), '课表与空教室微震滑动条切周'),
-  (RegExp(r'\bavatar haptic\b', caseSensitive: false), '点击切换头像震动反馈'),
   (RegExp(r'\bcold start\b', caseSensitive: false), '冷启动流畅度优化'),
   (RegExp(r'\bAPK size\b', caseSensitive: false), '安装包体积压缩优化'),
-  (RegExp(r'\bauto release notes\b', caseSensitive: false), 'Release 自动对比总结更新日志'),
 ];
 
-String _polishClause(String raw) {
-  var s = raw.trim().replaceFirst(RegExp(r'^[-*•·\s]+'), '');
+String _polishLine(String raw) {
+  var s = raw.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+  s = s.replaceFirst(RegExp(r'^[-*•·\s]+'), '');
   s = s.replaceFirst(
-    RegExp(r'^(feat|fix|perf|refactor|chore|docs|ci|style|test)(\([^)]*\))?:\s*',
-        caseSensitive: false),
+    RegExp(
+      r'^(feat|fix|perf|refactor|chore|docs|ci|style|test)(\([^)]*\))?:\s*',
+      caseSensitive: false,
+    ),
     '',
   );
+  // Strip markdown emphasis / backticks for clean plain display in both GitHub & App
+  s = s.replaceAll(RegExp(r'\*\*([^*]+)\*\*'), r'$1');
+  s = s.replaceAll('`', '');
   for (final (pat, zh) in _phraseMap) {
     s = s.replaceAll(pat, zh);
   }
   s = s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  // Keep each highlight to one crisp clause (strip parenthetical implementation essays)
+  s = s.replaceAll(RegExp(r'[（(][^）)]{18,}[）)]'), '').trim();
+  s = s.replaceFirst(RegExp(r'[。；;，,]+$'), '').trim();
   return s;
 }
 
-List<String> _inferModules(List<String> changedFiles) {
-  final rules = <(String, bool Function(String))>[
-    ('空教室', (p) => p.contains('empty_room') || p.contains('room_detail')),
-    ('课表', (p) => p.contains('timetable') || p.contains('week_slider')),
-    ('应用内更新', (p) => p.contains('app_update') || p.contains('MainActivity.kt')),
-    ('水池中心与反馈', (p) => p.contains('shuichi_hub') || p.contains('hub_cloud') || p.contains('shuichi_toast')),
-    ('个人中心与头像', (p) => p.contains('profile_screen') || p.contains('avatar') || p.contains('haptics')),
-    ('冷启动与性能', (p) => p == 'lib/main.dart' || p == 'lib/ui/screens/main_shell.dart' || p.contains('local_cache') || p.contains('secure_vault')),
-    ('教务客户端', (p) => p.contains('jwxt_client') || p.contains('jwxt_parser')),
-    ('学业与四六级', (p) => p.contains('grades') || p.contains('exam') || p.contains('cet')),
-    ('中青二课', (p) => p.contains('zq2ke') || p.contains('second_class')),
-    ('云端看板与接口', (p) => p.startsWith('worker/')),
-    ('包体与发版流程', (p) => p.contains('build.gradle') || p.contains('gradle.properties') || p.startsWith('.github/')),
-  ];
-  return [
-    for (final (label, pred) in rules)
-      if (changedFiles.any(pred)) label,
-  ];
+int _priorityForPrefix(String prefix) {
+  switch (prefix.toLowerCase()) {
+    case 'feat':
+      return 0;
+    case 'fix':
+      return 1;
+    case 'perf':
+      return 2;
+    case 'refactor':
+      return 3;
+    default:
+      return 4;
+  }
 }
 
-String _readSha256(File? shaFile) {
-  if (shaFile == null || !shaFile.existsSync()) return '';
-  final text = shaFile.readAsStringSync().trim();
-  if (text.isEmpty) return '';
-  return text.split(RegExp(r'\s+')).first;
+bool _isMinorMaintenanceCommit(String prefix, String subject) {
+  final pref = prefix.toLowerCase();
+  if (pref == 'ci' || pref == 'docs' || pref == 'test' || pref == 'style') {
+    return true;
+  }
+  if (pref == 'chore' && !subject.contains('发布') && !subject.contains('更新')) {
+    return true;
+  }
+  return false;
 }
 
-String _buildNotes({
-  required String tag,
-  required String repo,
-  File? apkFile,
-  File? shaFile,
-}) {
+String _buildNotes({required String tag}) {
   final prevTag = _findPreviousTag(tag);
   final revRange = prevTag.isNotEmpty ? '$prevTag..$tag' : tag;
+
+  // Prefer explicit `[release-summary]` bullets on the release tip commit when present.
+  final tipBody = _runGit(['log', '-1', '--pretty=format:%b', tag]);
+  final summaryIdx = tipBody.indexOf('[release-summary]');
+  if (summaryIdx >= 0) {
+    final summaryBlock =
+        tipBody.substring(summaryIdx + '[release-summary]'.length).trim();
+    final lines = <String>[];
+    final seen = <String>{};
+    for (final rawLine in summaryBlock.split(RegExp(r'\r?\n'))) {
+      final t = rawLine.trim();
+      if (t.isEmpty || t.startsWith('#')) continue;
+      final item = _polishLine(t);
+      if (item.length < 2) continue;
+      if (seen.add(item.toLowerCase())) {
+        lines.add('- $item');
+        if (lines.length >= 8) break;
+      }
+    }
+    if (lines.isNotEmpty) {
+      return '${lines.join('\n')}\n';
+    }
+  }
 
   final rawLog = _runGit(
     ['log', '--no-merges', '--pretty=format:%s%x1f%b%x1e', revRange],
   );
-  final changedRaw =
-      prevTag.isNotEmpty ? _runGit(['diff', '--name-only', prevTag, tag]) : '';
-  final changedFiles = changedRaw
-      .split(RegExp(r'\r?\n'))
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty)
-      .toList();
-
-  final buckets = <String, List<String>>{
-    'feat': [],
-    'perf': [],
-    'fix': [],
-    'other': [],
-  };
+  final prioritized = <({int prio, String text})>[];
+  final fallback = <String>[];
   final seen = <String>{};
 
-  // If the tip commit on the release tag provides an explicit `[release-summary]`
-  // block, prefer it as the authoritative summary for this release tag (avoids
-  // repeating superseded intermediate commit bullets when re-tagging).
-  final tipBody = _runGit(['log', '-1', '--pretty=format:%b', tag]);
-  final summaryIdx = tipBody.indexOf('[release-summary]');
-  final List<String> records = summaryIdx >= 0
-      ? ['release($tag):\x1f${tipBody.substring(summaryIdx + '[release-summary]'.length).trim()}']
-      : rawLog.split('\x1e');
-
-  for (final rec in records) {
+  for (final rec in rawLog.split('\x1e')) {
     final trimmed = rec.trim();
     if (trimmed.isEmpty) continue;
     final sepIdx = trimmed.indexOf('\x1f');
@@ -266,7 +191,7 @@ String _buildNotes({
 
     final mPref =
         RegExp(r'^([a-zA-Z]+)(?:\([^)]*\))?:\s*(.+)$').firstMatch(subject);
-    final commitPref = mPref?.group(1) ?? '';
+    final prefix = mPref?.group(1) ?? '';
     final subjectClean = mPref?.group(2) ?? subject;
 
     final bodyBullets = body
@@ -278,74 +203,33 @@ String _buildNotes({
     final candidates = bodyBullets.isNotEmpty
         ? bodyBullets
         : subjectClean
-            .split(RegExp(r'\s*[,;，；&]\s+'))
+            .split(RegExp(r'\s*[,;，；、]\s*'))
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty)
             .toList();
 
+    final isMinor = _isMinorMaintenanceCommit(prefix, subjectClean);
+    final prio = _priorityForPrefix(prefix);
+
     for (final rawItem in candidates) {
-      final item = _polishClause(rawItem);
+      final item = _polishLine(rawItem);
       if (item.length < 2) continue;
-      final norm = item.toLowerCase();
-      if (!seen.add(norm)) continue;
-      final cat = _classifyItem(
-        item,
-        commitPrefix: candidates.length == 1 ? commitPref : '',
-      );
-      buckets[cat]!.add(item);
+      if (!seen.add(item.toLowerCase())) continue;
+      if (isMinor) {
+        fallback.add(item);
+      } else {
+        prioritized.add((prio: prio, text: item));
+      }
     }
   }
 
-  final out = StringBuffer();
-  if (prevTag.isNotEmpty) {
-    out.writeln('对比上一版本 `$prevTag`，本次 `$tag` 主要更新内容如下：');
-  } else {
-    out.writeln('本次 `$tag` 主要更新内容如下：');
-  }
-  final modules = _inferModules(changedFiles);
-  if (modules.isNotEmpty) {
-    out.writeln('> 涉及模块：${modules.join(' · ')}');
-  }
-  out.writeln();
+  prioritized.sort((a, b) => a.prio.compareTo(b.prio));
+  final finalItems = prioritized.isNotEmpty
+      ? prioritized.map((e) => e.text).take(8).toList()
+      : fallback.take(6).toList();
 
-  const sections = [
-    ('feat', '### ✨ 新增与改进'),
-    ('perf', '### ⚡ 性能与体验优化'),
-    ('fix', '### 🐛 问题修复'),
-    ('other', '### 🔧 其他调整'),
-  ];
-  bool hasAny = false;
-  for (final (key, title) in sections) {
-    final items = buckets[key]!;
-    if (items.isEmpty) continue;
-    hasAny = true;
-    out.writeln(title);
-    for (final item in items.take(12)) {
-      out.writeln('- $item');
-    }
-    out.writeln();
+  if (finalItems.isEmpty) {
+    return '- 常规体验优化与问题修复\n';
   }
-  if (!hasAny) {
-    out.writeln('- 常规体验优化与问题修复。');
-    out.writeln();
-  }
-
-  out.writeln('### 📦 安装包信息');
-  if (apkFile != null && apkFile.existsSync()) {
-    final sizeMb = (apkFile.lengthSync() / (1024 * 1024)).toStringAsFixed(2);
-    final fileName = apkFile.uri.pathSegments.last;
-    out.writeln('- **文件名**：`$fileName`（arm64-v8a，约 **$sizeMb MB**）');
-  }
-  final sha = _readSha256(shaFile);
-  if (sha.isNotEmpty) {
-    out.writeln('- **SHA-256**：`$sha`');
-  }
-  if (repo.isNotEmpty) {
-    final dlUrl = 'https://github.com/$repo/releases/download/$tag/shuichi-$tag.apk';
-    out.writeln('- **国内镜像加速直链**：https://ghfast.top/$dlUrl');
-    if (prevTag.isNotEmpty) {
-      out.writeln('- **完整变更对比**：https://github.com/$repo/compare/$prevTag...$tag');
-    }
-  }
-  return out.toString();
+  return '${finalItems.map((e) => '- $e').join('\n')}\n';
 }

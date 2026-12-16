@@ -5,7 +5,6 @@ import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../liquid_glass/liquid_glass.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
-import '../widgets/term_picker_sheet.dart';
 
 class ExamsScreen extends StatefulWidget {
   final AppController controller;
@@ -18,17 +17,6 @@ class ExamsScreen extends StatefulWidget {
 
 class _ExamsScreenState extends State<ExamsScreen> {
   String _tab = 'upcoming'; // upcoming, finished
-
-  Future<void> _pickTerm() async {
-    final picked = await showTermPickerSheet(
-      context,
-      current: widget.controller.selectedTerm,
-      enrollmentYear: widget.controller.enrollmentYear,
-    );
-    if (picked != null) {
-      await widget.controller.changeTimetableAndExamTerm(picked);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,72 +59,17 @@ class _ExamsScreenState extends State<ExamsScreen> {
           if (nextExam != null) _NextExamBanner(exam: nextExam, now: now),
           if (nextExam != null) const SizedBox(height: 12),
 
-          // Term Picker (tinted LiquidButton glass) + Liquid Segmented Filter Row
-          Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: LiquidButton(
-                    useBackdropShader: false,
-                    borderRadius: BorderRadius.circular(999),
-                    surfaceColor: AppTheme.bannerExams.withValues(alpha: 0.12),
-                    elevationOpacity: 0.0,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 7,
-                    ),
-                    onTap: _pickTerm,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.date_range_outlined,
-                          size: 14.5,
-                          color: AppTheme.bannerExams,
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            widget.controller
-                                .formatTerm(widget.controller.selectedTerm),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.bannerExams,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(
-                          Icons.expand_more_rounded,
-                          size: 16,
-                          color: AppTheme.bannerExams,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 146,
-                child: LiquidSegmentedControl(
-                  height: 32,
-                  compact: true,
-                  accentColor: AppTheme.bannerExams,
-                  selectedIndex: _tab == 'finished' ? 1 : 0,
-                  items: [
-                    LiquidSegmentItem(label: '待考(${upcoming.length})'),
-                    LiquidSegmentItem(label: '已考(${finished.length})'),
-                  ],
-                  onChanged: (idx) =>
-                      setState(() => _tab = idx == 1 ? 'finished' : 'upcoming'),
-                ),
-              ),
+          // Clean Liquid Segmented Filter Bar (待考 | 已考)
+          LiquidSegmentedControl(
+            height: 36,
+            accentColor: AppTheme.bannerExams,
+            selectedIndex: _tab == 'finished' ? 1 : 0,
+            items: [
+              LiquidSegmentItem(label: '待考 (${upcoming.length})'),
+              LiquidSegmentItem(label: '已考 (${finished.length})'),
             ],
+            onChanged: (idx) =>
+                setState(() => _tab = idx == 1 ? 'finished' : 'upcoming'),
           ),
           const SizedBox(height: 14),
 

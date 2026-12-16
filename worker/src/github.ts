@@ -1,5 +1,5 @@
 import type { Env, ReleasePayload } from './types';
-import { buildMirrorUrl } from './utils';
+import { buildMirrorUrl, formatReleaseNotesForApp } from './utils';
 
 interface GitHubReleaseAsset {
   name?: string;
@@ -20,9 +20,127 @@ function getDefaultCache(): Cache | null {
   return storage?.default ?? null;
 }
 
+/** Reads at most [maxBytes] of UTF-8 text from a Response stream safely. */
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    // Ignore stream cancel errors
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+}
+
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+function htmlFragmentToLines(html: string): string {
+  const withBreaks = html
+    .replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, '\n### $1\n')
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1\n')
+    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, '\n$1\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+  return formatReleaseNotesForApp(decodeHtmlEntities(withBreaks));
+}
+
+function extractNotesFromAtomFeed(xml: string, rawTag: string): string {
+  const entries = xml.match(/<entry[\s\S]*?<\/entry>/gi) ?? [];
+  const lowerTag = rawTag.toLowerCase();
+  for (const entry of entries) {
+    const idMatch = entry.match(/<id[^>]*>([\s\S]*?)<\/id>/i);
+    const linkMatch = entry.match(/href="([^"]*\/releases\/tag\/[^"]+)"/i);
+    const matchesTag =
+      (idMatch && idMatch[1].toLowerCase().includes(lowerTag)) ||
+      (linkMatch && decodeURIComponent(linkMatch[1]).toLowerCase().endsWith(`/tag/${lowerTag}`));
+    if (!matchesTag && entries.length > 1) continue;
+    const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+    if (contentMatch) {
+      const decodedHtml = decodeHtmlEntities(contentMatch[1]);
+      const notes = htmlFragmentToLines(decodedHtml);
+      if (notes) return notes;
+    }
+  }
+  return '';
+}
+
+function extractNotesFromReleasePage(html: string): string {
+  const m = html.match(/<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  if (!m) return '';
+  return htmlFragmentToLines(m[1]);
+}
+
+async function fetchReleaseNotesFallback(repo: string, rawTag: string): Promise<string> {
+  // 1. Prefer lightweight GitHub releases.atom feed (no REST API rate limit)
+  try {
+    const atomRes = await fetch(`https://github.com/${repo}/releases.atom`, {
+      headers: {
+        Accept: 'application/atom+xml, application/xml, text/xml',
+        'User-Agent': 'shuichi-pool-worker/1.0',
+      },
+    });
+    if (atomRes.ok) {
+      const xml = await readBoundedText(atomRes, 96 * 1024);
+      const notes = extractNotesFromAtomFeed(xml, rawTag);
+      if (notes) return notes;
+    }
+  } catch {
+    // Continue to tag HTML fallback
+  }
+
+  // 2. Fallback: scrape rendered markdown body directly from the tag page
+  try {
+    const pageRes = await fetch(
+      `https://github.com/${repo}/releases/tag/${encodeURIComponent(rawTag)}`,
+      {
+        headers: {
+          Accept: 'text/html',
+          'User-Agent': 'shuichi-pool-worker/1.0',
+        },
+      },
+    );
+    if (pageRes.ok) {
+      const html = await readBoundedText(pageRes, 256 * 1024);
+      const notes = extractNotesFromReleasePage(html);
+      if (notes) return notes;
+    }
+  } catch {
+    // Ignore
+  }
+  return '';
+}
+
 /**
- * Fetches the latest GitHub Release for `GITHUB_REPO` with a 10-minute edge cache
- * so clients never hit GitHub's 60 req/hr unauthenticated IP rate limit.
+ * Fetches the latest GitHub Release for `GITHUB_REPO` with edge caching and
+ * automatic Atom/HTML changelog fallback when `api.github.com` is rate-limited.
  */
 export async function fetchLatestGitHubRelease(
   env: Env,
@@ -36,7 +154,7 @@ export async function fetchLatestGitHubRelease(
       ? mirrorPrefixOverride
       : (env.DOWNLOAD_MIRROR_PREFIX ?? '');
 
-  const cacheKeyUrl = `https://cache.shuichi.internal/github-release/${encodeURIComponent(repo)}`;
+  const cacheKeyUrl = `https://cache.shuichi.internal/github-release-v2/${encodeURIComponent(repo)}`;
   const cacheKey = new Request(cacheKeyUrl, { method: 'GET' });
   const edgeCache = getDefaultCache();
 
@@ -82,7 +200,7 @@ export async function fetchLatestGitHubRelease(
       payload = {
         version: cleanVersion,
         buildNumber: 0,
-        notes: (data.body ?? '').trim().slice(0, 4000),
+        notes: formatReleaseNotesForApp(data.body ?? ''),
         downloadUrl,
         mirrorUrl: buildMirrorUrl(downloadUrl, effectiveMirror),
         htmlUrl,
@@ -94,7 +212,7 @@ export async function fetchLatestGitHubRelease(
     }
   } else {
     // Fallback when shared Workers egress IP hits api.github.com 60 req/hr rate limit:
-    // github.com/<repo>/releases/latest returns a 302 Location header with zero API rate limit.
+    // Resolve latest tag via 302 Location header AND sync release notes via Atom/HTML.
     const webRes = await fetch(`https://github.com/${repo}/releases/latest`, {
       redirect: 'manual',
       headers: { 'User-Agent': 'shuichi-pool-worker/1.0' },
@@ -106,10 +224,11 @@ export async function fetchLatestGitHubRelease(
       const cleanVersion = rawTag.replace(/^[vV]/, '');
       const htmlUrl = `https://github.com/${repo}/releases/tag/${rawTag}`;
       const downloadUrl = `https://github.com/${repo}/releases/download/${rawTag}/shuichi-${rawTag}.apk`;
+      const syncedNotes = await fetchReleaseNotesFallback(repo, rawTag);
       payload = {
         version: cleanVersion,
         buildNumber: 0,
-        notes: '',
+        notes: syncedNotes,
         downloadUrl,
         mirrorUrl: buildMirrorUrl(downloadUrl, effectiveMirror),
         htmlUrl,
@@ -124,12 +243,13 @@ export async function fetchLatestGitHubRelease(
   if (!payload) return null;
 
   if (edgeCache) {
+    const ttlSeconds = payload.notes ? 600 : 60;
     await edgeCache.put(
       cacheKey,
       new Response(JSON.stringify(payload), {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=600',
+          'Cache-Control': `public, max-age=${ttlSeconds}`,
         },
       }),
     );

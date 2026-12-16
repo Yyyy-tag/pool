@@ -66,14 +66,74 @@ class SecondClassGroup {
     required this.children,
   });
 
-  double get progress => requiredScore > 0
-      ? (score / requiredScore).clamp(0.0, 1.0)
-      : (score >= 0 ? 1.0 : 0.0);
+  bool get isRequiredGroup => name.contains('必修');
+  bool get isElectiveGroup => name.contains('选修');
+
+  /// Per-child credit requirement under HBWE rules:
+  /// - 必修: EVERY sub-item requires 1.0 credit
+  /// - 选修: no per-item requirement (only the elective group total requires 1.0)
+  double childTargetScore(SecondClassCategory child) {
+    if (isRequiredGroup) return 1.0;
+    if (isElectiveGroup) return 0.0;
+    return child.targetScore;
+  }
+
+  bool isChildMet(SecondClassCategory child) {
+    if (isRequiredGroup) return child.score >= 1.0;
+    if (isElectiveGroup) return child.score > 0;
+    return child.isMet;
+  }
+
+  int get metChildrenCount => children.where(isChildMet).length;
+
+  /// Effective required score for the group:
+  /// - 必修: `children.length * 1.0` (1 credit per required sub-item)
+  /// - 选修: `1.0` total across all elective sub-items
+  double get effectiveRequiredScore {
+    if (isRequiredGroup) {
+      if (children.isNotEmpty) return children.length.toDouble();
+      return requiredScore > 0 ? requiredScore : 4.0;
+    }
+    if (isElectiveGroup) return 1.0;
+    return requiredScore;
+  }
+
+  /// Effective credit contributing toward graduation (caps each 必修 sub-item
+  /// at 1.0 so overflowing one required category never masks missing ones,
+  /// and caps 选修 total at 1.0).
+  double get effectiveScore {
+    if (isRequiredGroup && children.isNotEmpty) {
+      return children.fold<double>(
+        0.0,
+        (sum, c) => sum + c.score.clamp(0.0, 1.0),
+      );
+    }
+    if (isElectiveGroup) {
+      return score.clamp(0.0, 1.0);
+    }
+    return score;
+  }
+
+  double get progress {
+    final target = effectiveRequiredScore;
+    if (target > 0) return (effectiveScore / target).clamp(0.0, 1.0);
+    return score >= 0 ? 1.0 : 0.0;
+  }
 
   int get percent => (progress * 100).round();
 
-  bool get isMet =>
-      qualified ?? (requiredScore > 0 ? score >= requiredScore : score >= 0);
+  bool get isMet {
+    if (isRequiredGroup) {
+      return children.isNotEmpty
+          ? children.every((c) => c.score >= 1.0)
+          : score >= effectiveRequiredScore;
+    }
+    if (isElectiveGroup) {
+      return score >= 1.0;
+    }
+    return qualified ??
+        (requiredScore > 0 ? score >= requiredScore : score >= 0);
+  }
 
   Map<String, dynamic> toJson() => {
         'categoryId': categoryId,
@@ -277,8 +337,31 @@ class SecondClassData {
     required this.syncedAt,
   });
 
-  double get progress =>
-      targetScore > 0 ? (totalScore / targetScore).clamp(0.0, 1.0) : 1.0;
+  double get effectiveTargetScore {
+    if (groups.isNotEmpty) {
+      final sum = groups.fold<double>(
+        0.0,
+        (acc, g) => acc + g.effectiveRequiredScore,
+      );
+      if (sum > 0) return sum;
+    }
+    return targetScore > 0 ? targetScore : 5.0;
+  }
+
+  double get effectiveEarnedScore {
+    if (groups.isNotEmpty) {
+      return groups.fold<double>(0.0, (acc, g) => acc + g.effectiveScore);
+    }
+    return totalScore;
+  }
+
+  bool get isAllMet => groups.isNotEmpty
+      ? groups.every((g) => g.isMet)
+      : totalScore >= effectiveTargetScore;
+
+  double get progress => effectiveTargetScore > 0
+      ? (effectiveEarnedScore / effectiveTargetScore).clamp(0.0, 1.0)
+      : 1.0;
 
   Map<String, dynamic> toJson() => {
         'studentName': studentName,

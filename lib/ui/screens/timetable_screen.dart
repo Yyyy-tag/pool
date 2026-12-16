@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
@@ -6,6 +9,8 @@ import '../../core/haptics.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../liquid_glass/liquid_glass.dart';
+import '../widgets/interactive_page_view.dart';
+import '../widgets/room_detail_sheet.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import '../widgets/term_picker_sheet.dart';
@@ -35,12 +40,14 @@ class TimetableScreen extends StatefulWidget {
   State<TimetableScreen> createState() => _TimetableScreenState();
 }
 
-class _TimetableScreenState extends State<TimetableScreen> {
+class _TimetableScreenState extends State<TimetableScreen>
+    with SingleTickerProviderStateMixin {
   static const int _totalWeeks = 20;
   static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
 
   late int _selectedWeek;
-  late PageController _pageController;
+  late InteractivePageController _pageController;
+  late final AnimationController _backToWeekCtrl;
 
   bool get _agendaMode => widget.controller.uiPrefs.timetableAgendaMode;
 
@@ -48,13 +55,34 @@ class _TimetableScreenState extends State<TimetableScreen> {
   void initState() {
     super.initState();
     _selectedWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
-    _pageController = PageController(initialPage: _selectedWeek - 1);
+    _pageController = InteractivePageController(initialPage: _selectedWeek - 1);
+    _backToWeekCtrl = AnimationController(
+      vsync: this,
+      value: 0.0,
+      duration: const Duration(milliseconds: 240),
+      reverseDuration: const Duration(milliseconds: 180),
+    );
   }
 
   @override
   void dispose() {
+    _backToWeekCtrl.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _syncBackToWeekPill(bool show) {
+    if (show) {
+      if (_backToWeekCtrl.status != AnimationStatus.forward &&
+          _backToWeekCtrl.status != AnimationStatus.completed) {
+        _backToWeekCtrl.forward();
+      }
+    } else {
+      if (_backToWeekCtrl.status != AnimationStatus.reverse &&
+          _backToWeekCtrl.status != AnimationStatus.dismissed) {
+        _backToWeekCtrl.reverse();
+      }
+    }
   }
 
   DateTime _dateFor(int week, int dayOfWeek) {
@@ -326,114 +354,42 @@ class _TimetableScreenState extends State<TimetableScreen> {
     );
   }
 
-  void _showCourseDetail(CourseItem course) {
-    final color = AppTheme.colorForCourse(course.name);
-    final schedule = widget.controller.scheduleConfig;
-    final startSlot = schedule.periodAt(course.startPeriod);
-    final endSlot = schedule.periodAt(course.endPeriod);
-
+  void _showCourseDetail(CourseItem course, {required int week}) {
     ShuichiHaptics.tick();
+    final hasRoom = course.room.trim().isNotEmpty;
+    final pageCtrl = hasRoom ? InteractivePageController(initialPage: 0) : null;
     showLiquidBottomSheet<void>(
       context: context,
-      builder: (context) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 6,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: color,
-                      borderRadius: BorderRadius.circular(4),
-                      boxShadow: [
-                        BoxShadow(
-                          color: color.withValues(alpha: 0.35),
-                          blurRadius: 8,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Text(
-                      course.name,
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              LiquidGlassCard(
-                opacity: 0.72,
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 2),
-                child: Column(
-                  children: [
-                    _DetailRow(
-                      icon: Icons.location_on_outlined,
-                      label: '地点',
-                      value: [course.campus, course.room]
-                          .where((s) => s.isNotEmpty)
-                          .join(' · '),
-                    ),
-                    _DetailRow(
-                      icon: Icons.schedule_rounded,
-                      label: '时间',
-                      value:
-                          '周${_dayLabels[course.dayOfWeek - 1]} ${course.periodLabel} (${startSlot.start}-${endSlot.end})',
-                    ),
-                    _DetailRow(
-                      icon: Icons.calendar_month_outlined,
-                      label: '周次',
-                      value:
-                          course.weeksText.isNotEmpty ? course.weeksText : '全学期',
-                    ),
-                    _DetailRow(
-                      icon: Icons.person_outline,
-                      label: '教师',
-                      value: course.teacher.isNotEmpty ? course.teacher : '--',
-                    ),
-                    if (course.credits.isNotEmpty ||
-                        course.courseType.isNotEmpty)
-                      _DetailRow(
-                        icon: Icons.bookmark_outline,
-                        label: '属性',
-                        value: [
-                          if (course.credits.isNotEmpty)
-                            '${course.credits} 学分',
-                          if (course.courseType.isNotEmpty) course.courseType,
-                          if (course.examType.isNotEmpty) course.examType,
-                        ].join(' · '),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+      useSafeArea: hasRoom,
+      repaint: pageCtrl,
+      builder: (_) => _CourseDetailSheet(
+        controller: widget.controller,
+        course: course,
+        week: week,
+        pageController: pageCtrl,
       ),
-    );
+    ).whenComplete(() {
+      if (pageCtrl != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          pageCtrl.dispose();
+        });
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final tt = widget.controller.timetable;
-    final currentWeek = widget.controller.currentTeachingWeek;
+    final currentWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
     final isCurrentWeek = _selectedWeek == currentWeek;
     final prefs = widget.controller.uiPrefs;
     final schedule = widget.controller.scheduleConfig;
+    final primary = Theme.of(context).colorScheme.primary;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    _syncBackToWeekPill(!isCurrentWeek);
 
     // Exact 44px Clean White Header Bar (painted LAST in Stack so dragged
-    // `回本周` & `水池标` float cleanly ON TOP of the weekday bar!)
+    // `水池标` & season pill float cleanly ON TOP of the weekday bar!)
     final headerBar = Container(
       height: ScheduleGridMetrics.headerHeight,
       color: Colors.white,
@@ -462,59 +418,33 @@ class _TimetableScreenState extends State<TimetableScreen> {
                   ),
                 ),
               ),
-              if (!isCurrentWeek)
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: LiquidButton(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3.5,
-                    ),
-                    useBackdropShader: false,
-                    surfaceColor: Theme.of(context)
-                        .colorScheme
-                        .primary
-                        .withValues(alpha: 0.13),
-                    elevationOpacity: 0.0,
-                    onTap: () => _jumpToWeek(currentWeek),
-                    child: Text(
-                      '回本周',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Theme.of(context).colorScheme.primary,
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: LiquidButton(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  useBackdropShader: false,
+                  surfaceColor: const Color(0xFFF1F5F9),
+                  elevationOpacity: 0.0,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ScheduleSettingsScreen(
+                        controller: widget.controller,
                       ),
                     ),
                   ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: LiquidButton(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    useBackdropShader: false,
-                    surfaceColor: const Color(0xFFF1F5F9),
-                    elevationOpacity: 0.0,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => ScheduleSettingsScreen(
-                          controller: widget.controller,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      schedule.shortTag,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF475569),
-                      ),
+                  child: Text(
+                    schedule.shortTag,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF475569),
                     ),
                   ),
                 ),
+              ),
               const Spacer(),
               IconButton(
                 visualDensity: VisualDensity.compact,
@@ -552,7 +482,13 @@ class _TimetableScreenState extends State<TimetableScreen> {
           ),
     );
 
+    final backToWeekBottom = safeBottom +
+        AppTheme.floatingDockHeight +
+        AppTheme.floatingDockMarginBottom +
+        12.0;
+
     return Stack(
+      fit: StackFit.expand,
       clipBehavior: Clip.none,
       children: [
         // Main Content (starts cleanly below exact 44px header)
@@ -570,6 +506,9 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     )
                   : PageView.builder(
                       controller: _pageController,
+                      physics: InteractivePageScrollPhysics(
+                        controller: _pageController,
+                      ),
                       itemCount: _totalWeeks,
                       onPageChanged: (page) {
                         setState(() => _selectedWeek = page + 1);
@@ -583,13 +522,78 @@ class _TimetableScreenState extends State<TimetableScreen> {
                           schedule: schedule,
                           prefs: prefs,
                           dateForDay: (day) => _dateFor(week, day),
-                          onCourseTap: _showCourseDetail,
+                          onCourseTap: (course) =>
+                              _showCourseDetail(course, week: week),
                           onRefresh: widget.controller.syncAllRealtime,
                         );
                       },
                     )),
         ),
-        // Paint header bar LAST so dragged `回本周` & `水池标` float above weekday bar
+        // Floating Liquid Glass 「回本周」 pill at bottom-right above the dock
+        // (direct Positioned animation, ZERO Transform/OpacityLayer -> 0px Impeller UV shift!)
+        Positioned(
+          right: 0,
+          bottom: backToWeekBottom,
+          width: 136,
+          height: 48,
+          child: AnimatedBuilder(
+            animation: _backToWeekCtrl,
+            child: LiquidButton(
+              key: const ValueKey('timetable_back_to_current_week'),
+              useBackdropShader: true,
+              repaint: _backToWeekCtrl,
+              borderRadius: BorderRadius.circular(999),
+              surfaceColor: Color.lerp(Colors.white, primary, 0.09)!
+                  .withValues(alpha: 0.72),
+              elevationOpacity: 0.14,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 9,
+              ),
+              onTap: () => _jumpToWeek(currentWeek),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.today_rounded,
+                    size: 15.5,
+                    color: primary,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '回本周',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: primary,
+                      letterSpacing: -0.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            builder: (context, child) {
+              final rawT = _backToWeekCtrl.value;
+              if (rawT <= 0.001) return const SizedBox.shrink();
+              final t = Curves.easeOutCubic.transform(rawT);
+              final rightPos = lerpDouble(-128.0, 16.0, t)!;
+              return IgnorePointer(
+                ignoring: rawT <= 0.05,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      right: rightPos,
+                      bottom: 0,
+                      child: child!,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        // Paint header bar LAST so dragged `水池标` floats above weekday bar
         Positioned(
           top: 0,
           left: 0,
@@ -660,7 +664,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 course: c,
                 schedule: schedule,
                 isPastel: isPastel,
-                onTap: () => _showCourseDetail(c),
+                onTap: () => _showCourseDetail(c, week: _selectedWeek),
               )),
         const SizedBox(height: 20),
         _AgendaSectionHeader(
@@ -682,7 +686,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 course: c,
                 schedule: schedule,
                 isPastel: isPastel,
-                onTap: () => _showCourseDetail(c),
+                onTap: () => _showCourseDetail(
+                  c,
+                  week: tomorrowWeek.clamp(1, _totalWeeks),
+                ),
               )),
       ],
     );
@@ -1467,6 +1474,266 @@ class _AgendaCourseCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _CourseDetailSheet extends StatefulWidget {
+  final AppController controller;
+  final CourseItem course;
+  final int week;
+  final InteractivePageController? pageController;
+
+  const _CourseDetailSheet({
+    required this.controller,
+    required this.course,
+    required this.week,
+    required this.pageController,
+  });
+
+  @override
+  State<_CourseDetailSheet> createState() => _CourseDetailSheetState();
+}
+
+class _CourseDetailSheetState extends State<_CourseDetailSheet> {
+  static const _dayLabels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+  int _page = 0;
+  EmptyRoomItem? _initialRoom;
+
+  bool get _hasRoom =>
+      widget.course.room.trim().isNotEmpty && widget.pageController != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_hasRoom) {
+      final room = widget.controller.resolveRoomByName(
+        widget.course.room,
+        campus: widget.course.campus,
+      );
+      _initialRoom = room;
+      // Pre-warm classroom schedule while user reads Page 0 so swiping left to Page 1 is instant!
+      unawaited(
+        widget.controller.prefetchRoomSchedule(
+          room: room,
+          week: widget.week,
+          dayOfWeek: widget.course.dayOfWeek,
+        ),
+      );
+    }
+  }
+
+  void _goToPage(int index) {
+    final ctrl = widget.pageController;
+    if (ctrl == null) return;
+    ShuichiHaptics.tick();
+    setState(() => _page = index);
+    if (ctrl.hasClients) {
+      ctrl.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  double _pageFraction() {
+    final ctrl = widget.pageController;
+    if (ctrl == null || !ctrl.hasClients) return _page.toDouble();
+    final pos = ctrl.position;
+    if (!pos.hasContentDimensions) return _page.toDouble();
+    return (ctrl.page ?? _page.toDouble()).clamp(0.0, 1.0);
+  }
+
+  Widget _buildCourseInfoPage(BuildContext context) {
+    final course = widget.course;
+    final color = AppTheme.colorForCourse(course.name);
+    final schedule = widget.controller.scheduleConfig;
+    final startSlot = schedule.periodAt(course.startPeriod);
+    final endSlot = schedule.periodAt(course.endPeriod);
+    final dayIdx = (course.dayOfWeek - 1).clamp(0, 6);
+    final dayLabel = _dayLabels[dayIdx];
+
+    return SingleChildScrollView(
+      physics: const ClampingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 6,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(alpha: 0.35),
+                      blurRadius: 8,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  course.name,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  course.periodLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          LiquidGlassCard(
+            opacity: 0.72,
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 2),
+            child: Column(
+              children: [
+                _DetailRow(
+                  icon: Icons.location_on_outlined,
+                  label: '地点',
+                  value: [course.campus, course.room]
+                      .where((s) => s.isNotEmpty)
+                      .join(' · '),
+                ),
+                _DetailRow(
+                  icon: Icons.schedule_rounded,
+                  label: '时间',
+                  value:
+                      '$dayLabel ${course.periodLabel} (${startSlot.start}-${endSlot.end})',
+                ),
+                _DetailRow(
+                  icon: Icons.calendar_month_outlined,
+                  label: '周次',
+                  value: course.weeksText.isNotEmpty ? course.weeksText : '全学期',
+                ),
+                _DetailRow(
+                  icon: Icons.person_outline,
+                  label: '教师',
+                  value: course.teacher.isNotEmpty ? course.teacher : '--',
+                ),
+                if (course.credits.isNotEmpty || course.courseType.isNotEmpty)
+                  _DetailRow(
+                    icon: Icons.bookmark_outline,
+                    label: '属性',
+                    value: [
+                      if (course.credits.isNotEmpty) '${course.credits} 学分',
+                      if (course.courseType.isNotEmpty) course.courseType,
+                      if (course.examType.isNotEmpty) course.examType,
+                    ].join(' · '),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_hasRoom) {
+      return SafeArea(
+        top: false,
+        child: _buildCourseInfoPage(context),
+      );
+    }
+
+    final pageCtrl = widget.pageController!;
+    final primary = Theme.of(context).colorScheme.primary;
+    final screenH = MediaQuery.sizeOf(context).height;
+    final page0H = (screenH * 0.39).clamp(290.0, 350.0);
+    final page1H = (screenH * 0.72).clamp(460.0, 640.0);
+
+    final pager = PageView(
+      key: const ValueKey('course_detail_page_view'),
+      controller: pageCtrl,
+      physics: InteractivePageScrollPhysics(controller: pageCtrl),
+      onPageChanged: (idx) {
+        if (_page != idx) {
+          setState(() => _page = idx);
+        }
+      },
+      children: [
+        _buildCourseInfoPage(context),
+        RoomDetailContent(
+          controller: widget.controller,
+          room: _initialRoom!,
+          initialWeek: widget.week,
+          initialDayOfWeek: widget.course.dayOfWeek,
+          highlightedCourse: widget.course,
+          resolveCourseRoom: true,
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+        ),
+      ],
+    );
+
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: LiquidSegmentedControl(
+              key: const ValueKey('course_detail_segmented'),
+              height: 32,
+              compact: true,
+              accentColor: primary,
+              pageController: pageCtrl,
+              selectedIndex: _page,
+              items: const [
+                LiquidSegmentItem(
+                  label: '课程详情',
+                  icon: Icons.menu_book_outlined,
+                ),
+                LiquidSegmentItem(
+                  label: '教室详情',
+                  icon: Icons.meeting_room_outlined,
+                ),
+              ],
+              onChanged: _goToPage,
+            ),
+          ),
+          AnimatedBuilder(
+            animation: pageCtrl,
+            child: pager,
+            builder: (context, child) {
+              final frac = _pageFraction();
+              final height = lerpDouble(page0H, page1H, frac)!;
+              return SizedBox(height: height, child: child);
+            },
+          ),
+        ],
       ),
     );
   }

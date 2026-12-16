@@ -6,6 +6,7 @@ import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../liquid_glass/liquid_glass.dart';
 import '../widgets/calendar_webview_crawler.dart';
+import '../widgets/interactive_page_view.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
 import '../widgets/zoom_image_viewer.dart';
 import 'school_calendar_webview_screen.dart';
@@ -32,7 +33,7 @@ class ScheduleSettingsScreen extends StatefulWidget {
 
 class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
   late int _tabIndex; // 0 = 作息时间, 1 = 学校校历
-  late final PageController _pageController;
+  late final InteractivePageController _pageController;
   final Set<String> _expandedYears = {};
 
   // Background real-WebView crawler state (replaces blocked Dio scraper!)
@@ -47,7 +48,7 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
   void initState() {
     super.initState();
     _tabIndex = widget.initialTab.clamp(0, 1);
-    _pageController = PageController(initialPage: _tabIndex);
+    _pageController = InteractivePageController(initialPage: _tabIndex);
     if (_tabIndex == 1) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
@@ -76,8 +77,9 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
   }
 
   void _selectTab(int index) {
-    if (_tabIndex == index) return;
-    setState(() => _tabIndex = index);
+    if (_tabIndex != index) {
+      setState(() => _tabIndex = index);
+    }
     if (_pageController.hasClients) {
       _pageController.animateToPage(
         index,
@@ -415,6 +417,9 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
                     child: PageView(
                       key: const ValueKey('schedule_calendar_pager'),
                       controller: _pageController,
+                      physics: InteractivePageScrollPhysics(
+                        controller: _pageController,
+                      ),
                       onPageChanged: (page) {
                         if (_tabIndex != page) {
                           setState(() => _tabIndex = page);

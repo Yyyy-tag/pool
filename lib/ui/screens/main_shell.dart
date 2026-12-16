@@ -344,7 +344,7 @@ class _KeyboardAwareDockSlotState extends State<_KeyboardAwareDockSlot>
           maintainAnimation: true,
           maintainSize: false,
           child: IgnorePointer(
-            ignoring: _keyboardActive || t < 0.85,
+            ignoring: _keyboardActive || t < 0.25,
             child: Transform.translate(
               offset: Offset(0, dy),
               child: Transform.scale(

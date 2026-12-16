@@ -103,6 +103,8 @@ class _Zq2keWebViewScreenState extends State<Zq2keWebViewScreen> {
       )
       ..loadRequest(Uri.parse(targetUrl));
 
+    unawaited(ShuichiWebFilePicker.attachTo(ctrl));
+
     if (mounted) {
       setState(() => _webController = ctrl);
     }

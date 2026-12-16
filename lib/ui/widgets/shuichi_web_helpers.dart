@@ -1,5 +1,35 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+
+/// Bridges Android WebView `<input type="file">` (`onShowFileChooser`) to the
+/// native SAF document/photo picker in `MainActivity.kt` so 中青二课 proof
+/// material uploads and other web file inputs work cleanly with zero extra plugins.
+class ShuichiWebFilePicker {
+  static const MethodChannel _channel =
+      MethodChannel('cn.edu.hbwe.shuichi/launcher');
+
+  static Future<void> attachTo(WebViewController controller) async {
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      await platform.setOnShowFileSelector((params) async {
+        try {
+          final picked = await _channel.invokeListMethod<String>(
+            'pickWebViewFiles',
+            {
+              'acceptTypes': params.acceptTypes,
+              'allowMultiple': params.mode == FileSelectorMode.openMultiple,
+            },
+          );
+          return picked ?? const <String>[];
+        } catch (_) {
+          return const <String>[];
+        }
+      });
+    }
+  }
+}
 
 /// Shared, loop-proof WebView back-navigation & link-handling guard used by
 /// ALL embedded web screens (教务原版网页 / 中青二课 / 四六级官网):

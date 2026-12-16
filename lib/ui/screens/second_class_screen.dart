@@ -91,6 +91,16 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
         )
         .toList();
 
+    final effectiveTarget = child != null
+        ? group.childTargetScore(child)
+        : group.effectiveRequiredScore;
+    final effectiveQualified = child != null
+        ? (group.isRequiredGroup ? group.isChildMet(child) : null)
+        : group.isMet;
+    final String? ruleHint = group.isRequiredGroup
+        ? (child != null ? '该必修项需修满 1 $unitLabel' : '每项必修均需修满 1 $unitLabel')
+        : (group.isElectiveGroup ? '选修总计修满 1 $unitLabel 即可' : null);
+
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => _SecondClassCategoryDetailScreen(
@@ -100,9 +110,10 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
               : group.categoryId,
           badgeLabel: child != null ? '${group.name} · ${child.name}' : group.name,
           score: child?.score ?? group.score,
-          requiredScore: child?.targetScore ?? group.requiredScore,
+          requiredScore: effectiveTarget,
           invalidCredit: child?.invalidCredit ?? group.invalidCredit,
-          qualified: child?.qualified ?? group.qualified,
+          qualified: effectiveQualified,
+          ruleHint: ruleHint,
           unitLabel: unitLabel,
           bannerColor: _accentForGroup(group.name),
           initialRecords: initialMatched,
@@ -355,7 +366,7 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '/ ${_fmtScore(data?.targetScore ?? 5)} $unit',
+                            '/ ${_fmtScore(data?.effectiveTargetScore ?? 5)} $unit',
                             style: TextStyle(
                               fontSize: 13.5,
                               color: Colors.white.withValues(alpha: 0.78),
@@ -465,9 +476,28 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
             const SizedBox(height: 14),
             ...groups.map((g) {
               final accent = _accentForGroup(g.name);
-              final groupScoreText = g.requiredScore > 0
-                  ? '${_fmtScore(g.score)} / ${_fmtScore(g.requiredScore)}'
-                  : '${_fmtScore(g.score)} $unit';
+              final isRequired = g.isRequiredGroup;
+              final isElective = g.isElectiveGroup;
+              final groupMet = g.isMet;
+              final groupTarget = g.effectiveRequiredScore;
+              final groupScoreText = isRequired
+                  ? '${_fmtScore(g.score)} $unit'
+                  : (groupTarget > 0
+                      ? '${_fmtScore(g.score)} / ${_fmtScore(groupTarget)}'
+                      : '${_fmtScore(g.score)} $unit');
+              final String badgeText;
+              if (isRequired && g.children.isNotEmpty) {
+                badgeText = groupMet
+                    ? '已达标'
+                    : '${g.metChildrenCount}/${g.children.length} 项达标';
+              } else if (isElective) {
+                badgeText = groupMet ? '已达标' : '${g.percent}%';
+              } else {
+                badgeText = groupTarget > 0 ? '${g.percent}%' : '明细';
+              }
+              final badgeColor =
+                  groupMet ? const Color(0xFF15803D) : accent;
+
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Card(
@@ -519,17 +549,15 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: accent.withValues(alpha: 0.1),
+                                    color: badgeColor.withValues(alpha: 0.11),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    g.requiredScore > 0
-                                        ? '${g.percent}%'
-                                        : '明细',
+                                    badgeText,
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w800,
-                                      color: accent,
+                                      color: badgeColor,
                                     ),
                                   ),
                                 ),
@@ -557,7 +585,8 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
                           const SizedBox(height: 10),
                           ...List.generate(g.children.length, (i) {
                             final item = g.children[i];
-                            final met = item.isMet;
+                            final childTarget = g.childTargetScore(item);
+                            final met = g.isChildMet(item);
                             return Column(
                               children: [
                                 if (i > 0)
@@ -580,14 +609,26 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
                                     ),
                                     child: Row(
                                       children: [
-                                        Container(
-                                          width: 6,
-                                          height: 6,
-                                          decoration: BoxDecoration(
-                                            color: met ? accent : Colors.black26,
-                                            shape: BoxShape.circle,
+                                        if (isRequired && met)
+                                          const Icon(
+                                            Icons.check_circle_rounded,
+                                            size: 14,
+                                            color: Color(0xFF15803D),
+                                          )
+                                        else
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            margin: EdgeInsets.symmetric(
+                                              horizontal: isRequired ? 4 : 0,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: met
+                                                  ? accent
+                                                  : Colors.black26,
+                                              shape: BoxShape.circle,
+                                            ),
                                           ),
-                                        ),
                                         const SizedBox(width: 9),
                                         Expanded(
                                           child: Text(
@@ -603,12 +644,16 @@ class _SecondClassScreenState extends State<SecondClassScreen> {
                                           style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w800,
-                                            color: met ? accent : Colors.black87,
+                                            color: isRequired && met
+                                                ? const Color(0xFF15803D)
+                                                : (met
+                                                    ? accent
+                                                    : Colors.black87),
                                           ),
                                         ),
-                                        if (item.targetScore > 0)
+                                        if (childTarget > 0)
                                           Text(
-                                            ' / ${_fmtScore(item.targetScore)}',
+                                            ' / ${_fmtScore(childTarget)}',
                                             style: const TextStyle(
                                               fontSize: 12.5,
                                               color: Colors.black45,
@@ -864,6 +909,7 @@ class _SecondClassCategoryDetailScreen extends StatefulWidget {
   final double requiredScore;
   final double invalidCredit;
   final bool? qualified;
+  final String? ruleHint;
   final String unitLabel;
   final Color bannerColor;
   final List<SecondClassRecord> initialRecords;
@@ -876,6 +922,7 @@ class _SecondClassCategoryDetailScreen extends StatefulWidget {
     required this.requiredScore,
     required this.invalidCredit,
     required this.qualified,
+    this.ruleHint,
     required this.unitLabel,
     required this.bannerColor,
     required this.initialRecords,
@@ -999,7 +1046,7 @@ class _SecondClassCategoryDetailScreenState
                         ),
                       ),
                       const Spacer(),
-                      if (widget.requiredScore > 0)
+                      if (widget.requiredScore > 0 || widget.ruleHint != null)
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 9,
@@ -1010,9 +1057,12 @@ class _SecondClassCategoryDetailScreenState
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
-                            met
-                                ? '已达标'
-                                : '最低要求 ${_fmtScore(widget.requiredScore)} $unit',
+                            widget.requiredScore > 0
+                                ? (met
+                                    ? '已达标'
+                                    : (widget.ruleHint ??
+                                        '最低要求 ${_fmtScore(widget.requiredScore)} $unit'))
+                                : widget.ruleHint!,
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 11.5,

@@ -151,6 +151,7 @@ class _CetWebViewScreenState extends State<CetWebViewScreen> {
       )
       ..loadRequest(Uri.parse(startUrl));
 
+    unawaited(ShuichiWebFilePicker.attachTo(ctrl));
     _webController = ctrl;
     _currentUrl = startUrl;
 

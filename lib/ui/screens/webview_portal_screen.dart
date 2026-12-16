@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -188,6 +189,8 @@ class _WebViewPortalScreenState extends State<WebViewPortalScreen> {
     try {
       await ctrl.clearCache();
     } catch (_) {}
+
+    unawaited(ShuichiWebFilePicker.attachTo(ctrl));
 
     await ctrl.loadRequest(
       Uri.parse(targetUrl),

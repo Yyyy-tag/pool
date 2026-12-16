@@ -278,3 +278,73 @@ export function buildMirrorUrl(downloadUrl: string, mirrorPrefix: string): strin
   if (!prefix || !downloadUrl.startsWith('https://github.com/')) return '';
   return prefix.endsWith('/') ? `${prefix}${downloadUrl}` : `${prefix}/${downloadUrl}`;
 }
+
+/** Compares two semantic version strings (e.g. `2.1.25` vs `v2.1.24`). */
+export function compareSemver(a: string, b: string): number {
+  const parse = (raw: string): [number, number, number] => {
+    const clean = raw.trim().replace(/^[vV]/, '').split(/[-+]/)[0] ?? '';
+    const parts = clean.split('.');
+    return [
+      Number.parseInt((parts[0] ?? '0').replace(/\D/g, ''), 10) || 0,
+      Number.parseInt((parts[1] ?? '0').replace(/\D/g, ''), 10) || 0,
+      Number.parseInt((parts[2] ?? '0').replace(/\D/g, ''), 10) || 0,
+    ];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+/**
+ * Normalizes GitHub Release notes into crisp single-line update bullets for
+ * in-app display, stripping package metadata, hashes, and mirror download links.
+ */
+export function formatReleaseNotesForApp(raw: string): string {
+  if (!raw) return '';
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    // Stop once package metadata section starts (legacy release bodies)
+    if (/^#{1,4}\s*.*(安装包信息|下载|checksum|sha-?256)/i.test(trimmed)) {
+      break;
+    }
+    // Skip boilerplate intro/header/blockquote lines
+    if (
+      /^对比上一版本/.test(trimmed) ||
+      /^本次\s*`?v?\d/.test(trimmed) ||
+      /^>\s*涉及模块/.test(trimmed) ||
+      /^#{1,4}\s+/.test(trimmed)
+    ) {
+      continue;
+    }
+    // Skip mirror / sha / filename / compare lines
+    if (
+      /(国内镜像|镜像加速|sha-?256|完整变更对比|文件名.*apk|ghfast\.top|gh-proxy)/i.test(trimmed)
+    ) {
+      continue;
+    }
+
+    let clean = trimmed
+      .replace(/^[-*•·]\s+/, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    if (clean.length < 2) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(`- ${clean}`);
+    if (out.length >= 12) break;
+  }
+
+  return out.join('\n').slice(0, 2000);
+}

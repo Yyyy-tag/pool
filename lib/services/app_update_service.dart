@@ -219,9 +219,9 @@ class AppUpdateService {
       routes.add(AppUpdateRoute(label: label, url: clean));
     }
 
-    addIfApk('国内镜像加速', release.mirrorUrl);
+    addIfApk('主连接', release.mirrorUrl);
     addIfApk(
-      routes.isEmpty ? '官方直链' : 'GitHub 原链',
+      routes.isEmpty ? '官方连接' : '备用连接',
       release.downloadUrl,
     );
     return routes;
@@ -450,7 +450,7 @@ class AppUpdateService {
             contentType.contains('application/json')) {
           throw DioException(
             requestOptions: response.requestOptions,
-            message: '镜像返回异常页面',
+            message: '安装包地址返回异常页面',
           );
         }
 
@@ -512,14 +512,12 @@ class AppUpdateService {
         if (cancelToken?.isCancelled == true) {
           return AppUpdateDownloadResult.cancelled();
         }
-        lastError = '${route.label}下载失败';
+        lastError = '下载失败';
       }
     }
 
     return AppUpdateDownloadResult.failed(
-      routes.length > 1
-          ? '加速镜像与直连线路均下载失败（$lastError），可重试或改用浏览器下载'
-          : '$lastError，请重试或改用浏览器下载',
+      '$lastError，可重试或改用浏览器下载',
     );
   }
 
@@ -528,15 +526,15 @@ class AppUpdateService {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.receiveTimeout:
       case DioExceptionType.sendTimeout:
-        return '$routeLabel连接超时';
+        return '下载连接超时';
       case DioExceptionType.connectionError:
-        return '$routeLabel无法连接';
+        return '无法连接下载服务器';
       case DioExceptionType.badResponse:
         final code = e.response?.statusCode;
-        return code != null ? '$routeLabel返回 HTTP $code' : '$routeLabel响应异常';
+        return code != null ? '下载返回 HTTP $code' : '下载响应异常';
       default:
         final msg = (e.message ?? '').trim();
-        return msg.isNotEmpty ? msg : '$routeLabel下载异常';
+        return msg.isNotEmpty ? msg : '下载异常';
     }
   }
 

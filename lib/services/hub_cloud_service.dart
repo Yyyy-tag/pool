@@ -66,6 +66,50 @@ class HubCloudService {
     return prefix.endsWith('/') ? '$prefix$downloadUrl' : '$prefix/$downloadUrl';
   }
 
+  /// Strips legacy verbose metadata (package size, SHA-256, mirror links,
+  /// boilerplate headers) so the in-app update dialog displays crisp single-line
+  /// update bullets.
+  static String cleanReleaseNotes(String raw) {
+    if (raw.trim().isEmpty) return '';
+    final out = <String>[];
+    final seen = <String>{};
+    for (final rawLine in raw.split(RegExp(r'\r?\n'))) {
+      final trimmed = rawLine.trim();
+      if (trimmed.isEmpty) continue;
+      if (RegExp(r'^#{1,4}\s*.*(安装包信息|下载|checksum|sha-?256)',
+              caseSensitive: false)
+          .hasMatch(trimmed)) {
+        break;
+      }
+      if (RegExp(r'^对比上一版本').hasMatch(trimmed) ||
+          RegExp(r'^本次\s*`?v?\d').hasMatch(trimmed) ||
+          RegExp(r'^>\s*涉及模块').hasMatch(trimmed) ||
+          RegExp(r'^#{1,4}\s+').hasMatch(trimmed)) {
+        continue;
+      }
+      if (RegExp(
+        r'(国内镜像|镜像加速|sha-?256|完整变更对比|文件名.*apk|ghfast\.top|gh-proxy)',
+        caseSensitive: false,
+      ).hasMatch(trimmed)) {
+        continue;
+      }
+      var clean = trimmed
+          .replaceFirst(RegExp(r'^[-*•·]\s+'), '')
+          .replaceAllMapped(RegExp(r'\*\*([^*]+)\*\*'), (m) => m.group(1) ?? '')
+          .replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m.group(1) ?? '')
+          .replaceAllMapped(
+              RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m.group(1) ?? '')
+          .replaceAll(RegExp(r'\s{2,}'), ' ')
+          .trim();
+      if (clean.length < 2) continue;
+      if (seen.add(clean.toLowerCase())) {
+        out.add('- $clean');
+        if (out.length >= 12) break;
+      }
+    }
+    return out.join('\n');
+  }
+
   bool get isCloudConfigured => _cloudApiBaseUrl.isNotEmpty;
 
   static String _trimTrailingSlash(String raw) {
@@ -277,7 +321,34 @@ class HubCloudService {
         if (map != null) {
           _lastWorkerReachable = true;
           final parsed = parseWorkerBootstrap(map, fetchedAt: _clock());
-          if (parsed.latestRelease != null || parsed.announcement != null) {
+          if (parsed.latestRelease != null) {
+            final rel = parsed.latestRelease!;
+            if (rel.notes.trim().isEmpty) {
+              // Supplement missing release notes directly from GitHub so manual
+              // Worker pushes are never required for changelog display.
+              final ghRel = await fetchLatestGitHubRelease();
+              if (ghRel != null &&
+                  compareAppVersions(ghRel.version, rel.version) == 0 &&
+                  ghRel.notes.isNotEmpty) {
+                return HubBootstrapData(
+                  latestRelease: AppReleaseInfo(
+                    version: rel.version,
+                    buildNumber: rel.buildNumber,
+                    notes: ghRel.notes,
+                    downloadUrl: rel.downloadUrl,
+                    mirrorUrl: rel.mirrorUrl,
+                    htmlUrl: rel.htmlUrl,
+                    minSupportedBuild: rel.minSupportedBuild,
+                    forceUpdate: rel.forceUpdate,
+                    publishedAt: rel.publishedAt,
+                    source: rel.source,
+                  ),
+                  announcement: parsed.announcement,
+                  remoteConfig: parsed.remoteConfig,
+                  fetchedAt: parsed.fetchedAt,
+                );
+              }
+            }
             return parsed;
           }
           // Worker reachable but no release returned yet: supplement from GitHub API
@@ -404,7 +475,21 @@ class HubCloudService {
     AppReleaseInfo? release;
     if (rawRelease is Map) {
       final parsed = AppReleaseInfo.fromJson(Map<String, dynamic>.from(rawRelease));
-      if (parsed.version.isNotEmpty) release = parsed;
+      if (parsed.version.isNotEmpty) {
+        final cleanedNotes = cleanReleaseNotes(parsed.notes);
+        release = AppReleaseInfo(
+          version: parsed.version,
+          buildNumber: parsed.buildNumber,
+          notes: cleanedNotes.isNotEmpty ? cleanedNotes : parsed.notes,
+          downloadUrl: parsed.downloadUrl,
+          mirrorUrl: parsed.mirrorUrl,
+          htmlUrl: parsed.htmlUrl,
+          minSupportedBuild: parsed.minSupportedBuild,
+          forceUpdate: parsed.forceUpdate,
+          publishedAt: parsed.publishedAt,
+          source: parsed.source,
+        );
+      }
     }
 
     HubAnnouncement? announcement;
@@ -451,9 +536,11 @@ class HubCloudService {
         }
       }
     }
+    final rawBody = (json['body'] ?? '').toString().trim();
+    final cleanedNotes = cleanReleaseNotes(rawBody);
     return AppReleaseInfo(
       version: cleanVersion,
-      notes: (json['body'] ?? '').toString().trim(),
+      notes: cleanedNotes.isNotEmpty ? cleanedNotes : rawBody,
       downloadUrl: downloadUrl,
       mirrorUrl: buildMirrorUrl(downloadUrl, mirrorPrefix),
       htmlUrl: htmlUrl,

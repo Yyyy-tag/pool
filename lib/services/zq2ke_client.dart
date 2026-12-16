@@ -512,6 +512,9 @@ class Zq2keClient {
       final gInvalid = _firstDouble(g, const ['invalidCredit', 'invalidScore']);
       final gQualified = g['qualified'] is bool ? g['qualified'] as bool : null;
 
+      final isRequiredGroup = name.contains('必修');
+      final isElectiveGroup = name.contains('选修');
+
       final rawChildren = (g['childList'] as List?) ??
           (g['children'] as List?) ??
           (g['detailList'] as List?) ??
@@ -534,9 +537,15 @@ class Zq2keClient {
         final cScore = preferSecondUnit
             ? _firstDouble(c, scoreKeys)
             : _firstPositiveOrPresentDouble(c, scoreKeys);
-        final cReq = _firstDouble(c, reqKeys);
+        final cReq = isRequiredGroup
+            ? 1.0
+            : (isElectiveGroup ? 0.0 : _firstDouble(c, reqKeys));
         final cInvalid = _firstDouble(c, const ['invalidCredit', 'invalidScore']);
-        final cQualified = c['qualified'] is bool ? c['qualified'] as bool : null;
+        final cQualified = isRequiredGroup
+            ? cScore >= 1.0
+            : (isElectiveGroup
+                ? null
+                : (c['qualified'] is bool ? c['qualified'] as bool : null));
 
         children.add(
           SecondClassCategory(
@@ -553,9 +562,20 @@ class Zq2keClient {
       final resolvedScore = gScore > 0
           ? gScore
           : children.fold<double>(0, (s, e) => s + e.score);
-      final resolvedReq = hasExplicitGReq
-          ? gReq
-          : children.fold<double>(0, (s, e) => s + e.targetScore);
+      final resolvedReq = isRequiredGroup
+          ? (children.isNotEmpty
+              ? children.length.toDouble()
+              : (hasExplicitGReq && gReq > 0 ? gReq : 4.0))
+          : (isElectiveGroup
+              ? 1.0
+              : (hasExplicitGReq
+                  ? gReq
+                  : children.fold<double>(0, (s, e) => s + e.targetScore)));
+      final resolvedQualified = isRequiredGroup
+          ? (children.isNotEmpty
+              ? children.every((e) => e.score >= 1.0)
+              : resolvedScore >= resolvedReq)
+          : (isElectiveGroup ? resolvedScore >= 1.0 : gQualified);
 
       targetSum += resolvedReq;
       groups.add(
@@ -565,7 +585,7 @@ class Zq2keClient {
           score: double.parse(resolvedScore.toStringAsFixed(2)),
           requiredScore: double.parse(resolvedReq.toStringAsFixed(2)),
           invalidCredit: double.parse(gInvalid.toStringAsFixed(2)),
-          qualified: gQualified,
+          qualified: resolvedQualified,
           children: children,
         ),
       );

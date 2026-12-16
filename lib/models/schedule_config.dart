@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/constants.dart';
+import 'course_item.dart';
 
 /// Active schedule preset mode:
 /// - winter: built-in HBWE winter schedule (14:00 / 19:00)
@@ -383,6 +384,40 @@ class ScheduleConfig {
       }
     }
     return [10, 11];
+  }
+
+  /// Finds the student's class that is currently in session OR ended within
+  /// [graceMinutesAfterEnd] minutes (default 10 min) and has a non-empty room.
+  /// Prefers an actively ongoing class over a recently ended one if both exist.
+  CourseItem? findActiveOrRecentCourse(
+    TimetableData? timetable, {
+    required int currentWeek,
+    DateTime? now,
+    int graceMinutesAfterEnd = 10,
+  }) {
+    if (timetable == null || timetable.courses.isEmpty) return null;
+    final ts = now ?? DateTime.now();
+    final todayCourses = timetable
+        .coursesForDay(currentWeek, ts.weekday)
+        .where((c) => c.room.trim().isNotEmpty)
+        .toList();
+    if (todayCourses.isEmpty) return null;
+
+    final nowSec = ts.hour * 3600 + ts.minute * 60 + ts.second;
+    final graceSec = graceMinutesAfterEnd * 60;
+
+    CourseItem? recentlyEnded;
+    for (final c in todayCourses) {
+      final startSec = periodAt(c.startPeriod).startMinutes * 60;
+      final endSec = periodAt(c.endPeriod).endMinutes * 60;
+      if (nowSec >= startSec && nowSec <= endSec) {
+        return c;
+      }
+      if (nowSec > endSec && nowSec <= endSec + graceSec) {
+        recentlyEnded = c;
+      }
+    }
+    return recentlyEnded;
   }
 
   double? currentTimePosition(DateTime now) {

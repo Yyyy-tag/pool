@@ -1,5 +1,6 @@
 package cn.edu.hbwe.hbwe_jwxt
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
@@ -19,11 +20,13 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -39,6 +42,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private val reqWebViewFilePicker = 49102
+    private var pendingFilePickerResult: MethodChannel.Result? = null
     private val oiiaLock = Any()
     @Volatile private var soundPool: SoundPool? = null
     @Volatile private var wuSoundId: Int = 0
@@ -72,6 +77,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "getAnonymousDeviceId" -> {
                     result.success(computeAnonymousDeviceId())
+                }
+                "pickWebViewFiles" -> {
+                    val acceptTypes = call.argument<List<String>>("acceptTypes") ?: emptyList()
+                    val allowMultiple = call.argument<Boolean>("allowMultiple") ?: false
+                    launchWebViewFilePicker(acceptTypes, allowMultiple, result)
                 }
                 else -> result.notImplemented()
             }
@@ -684,6 +694,196 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun normalizeAcceptMimeTypes(rawTypes: List<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        val mimeMap = MimeTypeMap.getSingleton()
+        for (raw in rawTypes) {
+            for (token in raw.split(',')) {
+                val item = token.trim().lowercase()
+                if (item.isEmpty() || item == "*/*") continue
+                if (item.contains('/')) {
+                    out.add(item)
+                } else if (item.startsWith('.') && item.length > 1) {
+                    val ext = item.substring(1)
+                    val mapped = mimeMap.getMimeTypeFromExtension(ext)
+                    if (!mapped.isNullOrBlank()) {
+                        out.add(mapped)
+                    }
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchWebViewFilePicker(
+        acceptTypes: List<String>,
+        allowMultiple: Boolean,
+        result: MethodChannel.Result
+    ) {
+        // Resolve any stale in-flight picker so WebView's filePathCallback never hangs.
+        pendingFilePickerResult?.let { prev ->
+            pendingFilePickerResult = null
+            try {
+                prev.success(emptyList<String>())
+            } catch (_: Exception) {
+            }
+        }
+
+        val mimeTypes = normalizeAcceptMimeTypes(acceptTypes)
+        fun configureIntent(action: String): Intent {
+            return Intent(action).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                if (mimeTypes.isEmpty()) {
+                    type = "*/*"
+                } else if (mimeTypes.size == 1) {
+                    type = mimeTypes[0]
+                } else if (mimeTypes.all { it.startsWith("image/") }) {
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                } else {
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                }
+            }
+        }
+
+        pendingFilePickerResult = result
+        try {
+            startActivityForResult(
+                configureIntent(Intent.ACTION_OPEN_DOCUMENT),
+                reqWebViewFilePicker
+            )
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivityForResult(
+                    Intent.createChooser(
+                        configureIntent(Intent.ACTION_GET_CONTENT),
+                        "选择证明材料"
+                    ),
+                    reqWebViewFilePicker
+                )
+            } catch (_: Exception) {
+                pendingFilePickerResult = null
+                result.success(emptyList<String>())
+            }
+        } catch (_: Exception) {
+            pendingFilePickerResult = null
+            result.success(emptyList<String>())
+        }
+    }
+
+    private fun resolvePickedDisplayName(uri: Uri, index: Int): String {
+        var name: String? = null
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (col >= 0) name = cursor.getString(col)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val clean = (name ?: "")
+            .trim()
+            .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+        if (clean.isNotEmpty() && clean.contains('.')) {
+            return clean
+        }
+        val mime = try {
+            contentResolver.getType(uri)
+        } catch (_: Exception) {
+            null
+        }
+        val ext = if (!mime.isNullOrBlank()) {
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+        } else {
+            "jpg"
+        }
+        val base = if (clean.isNotEmpty()) clean else "upload_${System.currentTimeMillis()}_$index"
+        return "$base.$ext"
+    }
+
+    private fun copyPickedUriToCache(uri: Uri, index: Int): String {
+        return try {
+            val uploadDir = File(cacheDir, "webview_uploads")
+            if (!uploadDir.exists()) uploadDir.mkdirs()
+            val cutoff = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
+            uploadDir.listFiles()?.forEach { old ->
+                if (old.isFile && old.lastModified() < cutoff) {
+                    try {
+                        old.delete()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            val displayName = resolvePickedDisplayName(uri, index)
+            val target = File(uploadDir, "${System.currentTimeMillis()}_${index}_$displayName")
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            } ?: return uri.toString()
+            if (target.exists() && target.length() > 0L) {
+                Uri.fromFile(target).toString()
+            } else {
+                uri.toString()
+            }
+        } catch (_: Exception) {
+            uri.toString()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reqWebViewFilePicker) return
+
+        val pending = pendingFilePickerResult ?: return
+        pendingFilePickerResult = null
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            pending.success(emptyList<String>())
+            return
+        }
+
+        val pickedUris = ArrayList<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { pickedUris.add(it) }
+            }
+        } else {
+            data.data?.let { pickedUris.add(it) }
+        }
+
+        if (pickedUris.isEmpty()) {
+            pending.success(emptyList<String>())
+            return
+        }
+
+        Thread {
+            val resolved = pickedUris.mapIndexed { idx, uri ->
+                copyPickedUriToCache(uri, idx)
+            }
+            runOnUiThread {
+                try {
+                    pending.success(resolved)
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
     }
 
     override fun onPause() {

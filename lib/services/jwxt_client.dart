@@ -1320,10 +1320,13 @@ class JwxtClient {
             final body = res.data ?? '';
             final map = _decodeJsonMap(body);
             final found = JwxtParser.parseEmptyRoomsJson(map);
+            final normTarget = EmptyRoomItem.normalizeForSearch(room.roomName);
             final isFree = found.any((r) =>
                 (room.roomId.isNotEmpty && r.roomId == room.roomId) ||
-                r.roomCode == room.roomCode ||
-                r.roomName == room.roomName);
+                (room.roomCode.isNotEmpty && r.roomCode == room.roomCode) ||
+                r.roomName == room.roomName ||
+                (normTarget.isNotEmpty &&
+                    EmptyRoomItem.normalizeForSearch(r.roomName) == normTarget));
             return (block: block, isFree: isFree);
           }));
 

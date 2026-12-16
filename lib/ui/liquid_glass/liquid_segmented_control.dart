@@ -272,8 +272,9 @@ class _LiquidSegmentedControlState extends State<LiquidSegmentedControl>
         ShuichiHaptics.tick();
       }
       widget.onChanged(target);
-    } else if (_hasDragged) {
-      // Smoothly return PageView if user dragged partially and released on original tab
+    } else if (_hasDragged || widget.pageController != null) {
+      // Smoothly return PageView if user dragged partially or tapped back while
+      // an opposite page-flip animation was still in flight.
       _settleLinkedPage(target);
     }
   }

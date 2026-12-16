@@ -1137,10 +1137,105 @@ class AppController extends ChangeNotifier {
 
   final Map<String, Future<RoomScheduleData>> _inFlightRoomSchedules = {};
 
-  bool _matchesRoom(EmptyRoomItem a, EmptyRoomItem b) =>
-      (a.roomId.isNotEmpty && a.roomId == b.roomId) ||
-      (a.roomCode.isNotEmpty && a.roomCode == b.roomCode) ||
-      a.roomName == b.roomName;
+  bool _matchesRoom(EmptyRoomItem a, EmptyRoomItem b) {
+    if (a.roomId.isNotEmpty && a.roomId == b.roomId) return true;
+    if (a.roomCode.isNotEmpty && a.roomCode == b.roomCode) return true;
+    if (a.roomName == b.roomName) return true;
+    final normA = EmptyRoomItem.normalizeForSearch(a.roomName);
+    final normB = EmptyRoomItem.normalizeForSearch(b.roomName);
+    return normA.isNotEmpty && normA == normB;
+  }
+
+  /// Resolves a classroom name (e.g. from a [CourseItem]) against cached
+  /// campus rooms (`allRoomsCatalog` ∪ `emptyRooms`), falling back to a clean
+  /// synthetic [EmptyRoomItem] so venue schedule queries always succeed.
+  EmptyRoomItem resolveRoomByName(
+    String rawRoomName, {
+    String campus = '',
+  }) {
+    final trimmed = rawRoomName.trim();
+    if (trimmed.isEmpty) {
+      return EmptyRoomItem(
+        roomCode: '',
+        roomName: '',
+        building: '',
+        campus: campus,
+      );
+    }
+
+    final candidates = <EmptyRoomItem>[
+      ..._allRoomsCatalog,
+      ..._emptyRooms,
+    ];
+    final lower = trimmed.toLowerCase();
+    final norm = EmptyRoomItem.normalizeForSearch(trimmed);
+
+    // Pass 1: exact name/code match
+    for (final r in candidates) {
+      if (r.roomName.trim().toLowerCase() == lower ||
+          (r.roomCode.isNotEmpty && r.roomCode.trim().toLowerCase() == lower)) {
+        return r;
+      }
+    }
+
+    // Pass 2: normalized exact / canonical key match (handles e.g. "1号楼 302" vs "1号楼302")
+    if (norm.isNotEmpty) {
+      for (final r in candidates) {
+        if (EmptyRoomItem.normalizeForSearch(r.roomName) == norm ||
+            r.canonicalSearchKey == norm ||
+            (r.roomCode.isNotEmpty &&
+                EmptyRoomItem.normalizeForSearch(r.roomCode) == norm)) {
+          return r;
+        }
+      }
+    }
+
+    // Pass 3: high-confidence searchMatchRank == 0 or unique prefix rank == 1
+    EmptyRoomItem? best;
+    int bestRank = 99;
+    for (final r in candidates) {
+      final rank = r.searchMatchRank(trimmed);
+      if (rank >= 0 && rank < bestRank) {
+        bestRank = rank;
+        best = r;
+        if (rank == 0) break;
+      }
+    }
+    if (best != null && bestRank <= 1) {
+      return best;
+    }
+
+    // Fallback synthetic item preserving full roomName for live JWXT probe
+    final synth = EmptyRoomItem(
+      roomCode: trimmed,
+      roomName: trimmed,
+      building: '',
+      campus: campus,
+    );
+    final inferredBldg = synth.buildingGroupKey == 'other'
+        ? ''
+        : '${synth.buildingGroupKey}号教学楼';
+    return EmptyRoomItem(
+      roomCode: trimmed,
+      roomName: trimmed,
+      building: inferredBldg,
+      campus: campus,
+    );
+  }
+
+  /// Resolves a [CourseItem]'s room, optionally loading the full campus catalog
+  /// once if it isn't hydrated yet so seat counts & internal `cd_id` populate.
+  Future<EmptyRoomItem> resolveRoomForCourse(CourseItem course) async {
+    final initial = resolveRoomByName(course.room, campus: course.campus);
+    if (initial.roomId.isNotEmpty || _isDemoMode || course.room.trim().isEmpty) {
+      return initial;
+    }
+    if (_allRoomsCatalog.isEmpty && !_catalogFetchedThisSession) {
+      await ensureAllRoomsCatalogLoaded();
+      return resolveRoomByName(course.room, campus: course.campus);
+    }
+    return initial;
+  }
 
   /// Synthesizes a room's day occupancy synchronously (0ms!) if all 6 period
   /// blocks are already hot in L1 empty-rooms cache.

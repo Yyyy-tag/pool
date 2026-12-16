@@ -21,6 +21,7 @@ class LiquidButton extends StatefulWidget {
   final bool useBackdropShader;
   final bool enableHaptics;
   final double elevationOpacity;
+  final Listenable? repaint;
 
   const LiquidButton({
     super.key,
@@ -35,6 +36,7 @@ class LiquidButton extends StatefulWidget {
     this.useBackdropShader = true,
     this.enableHaptics = true,
     this.elevationOpacity = 0.10,
+    this.repaint,
   });
 
   @override
@@ -44,6 +46,7 @@ class LiquidButton extends StatefulWidget {
 class _LiquidButtonState extends State<LiquidButton>
     with SingleTickerProviderStateMixin {
   late final LiquidInteractiveController _interactive;
+  late Listenable _surfaceRepaint;
   Size _lastSize = const Size(80, 40);
   int? _activePointer;
   Offset _downGlobal = Offset.zero;
@@ -53,6 +56,21 @@ class _LiquidButtonState extends State<LiquidButton>
   void initState() {
     super.initState();
     _interactive = LiquidInteractiveController(vsync: this);
+    _rebuildRepaint();
+  }
+
+  void _rebuildRepaint() {
+    final ext = widget.repaint;
+    _surfaceRepaint =
+        ext == null ? _interactive : Listenable.merge([_interactive, ext]);
+  }
+
+  @override
+  void didUpdateWidget(covariant LiquidButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repaint != widget.repaint) {
+      _rebuildRepaint();
+    }
   }
 
   @override
@@ -74,7 +92,7 @@ class _LiquidButtonState extends State<LiquidButton>
   void _onPointerMove(PointerMoveEvent e) {
     if (e.pointer != _activePointer) return;
     _interactive.onPointerMove(e.localPosition);
-    if ((e.position - _downGlobal).distance > 28.0) {
+    if ((e.position - _downGlobal).distance > 18.0) {
       _tapCanceled = true;
     }
   }
@@ -170,7 +188,7 @@ class _LiquidButtonState extends State<LiquidButton>
                     style: glassStyle,
                     pressPosition: _interactive.position,
                     pressProgress: press,
-                    repaint: _interactive,
+                    repaint: _surfaceRepaint,
                     child: Transform.translate(
                       offset: tx * 0.45,
                       child: Transform(

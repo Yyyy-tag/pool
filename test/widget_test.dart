@@ -12,10 +12,14 @@ import 'package:hbwe_jwxt/services/hub_cloud_service.dart';
 import 'package:hbwe_jwxt/services/secure_vault.dart';
 import 'package:hbwe_jwxt/state/app_controller.dart';
 import 'package:hbwe_jwxt/ui/liquid_glass/liquid_glass.dart';
+import 'package:hbwe_jwxt/ui/screens/cet_grades_backup.dart';
+import 'package:hbwe_jwxt/ui/screens/empty_room_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/exams_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/login_screen.dart';
 import 'package:hbwe_jwxt/ui/screens/main_shell.dart';
 import 'package:hbwe_jwxt/ui/screens/navbar_settings_screen.dart';
+import 'package:hbwe_jwxt/ui/widgets/interactive_page_view.dart';
+import 'package:hbwe_jwxt/ui/widgets/room_detail_sheet.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_hub_button.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_refresh_wrapper.dart';
 import 'package:hbwe_jwxt/ui/widgets/shuichi_toast.dart';
@@ -156,6 +160,9 @@ void main() {
     await tester.tap(find.text('4号楼B栋401'));
     await tester.pumpAndSettle();
     expect(find.textContaining('场地课表'), findsOneWidget);
+    expect(find.text('一'), findsAtLeastNWidgets(1));
+    expect(find.text('日'), findsAtLeastNWidgets(1));
+    expect(find.text('周一'), findsNothing);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
@@ -166,25 +173,14 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
-    // Tab 3: Swipeable 学业 — grade-based term, CET-4/CET-6 best & history, unified 172px banners
+    // Tab 3: Swipeable 学业 — grade-based term, clean Grades (no CET / no course search), unified 172px banners
     await tester.tap(navTab('学业'));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(ShuichiHubButton)), timetableHubRect);
     expect(find.text('平均绩点 GPA'), findsOneWidget);
-    expect(find.text('英语四六级'), findsOneWidget);
-    expect(find.text('548'), findsOneWidget);
-    expect(find.text('486'), findsOneWidget);
-    expect(find.text('2025年12月'), findsOneWidget);
-    // Open CET-4 detail sheet and verify sub-scores + 电子成绩报告单 section
-    await tester.tap(find.text('548'));
-    await tester.pumpAndSettle();
-    expect(find.text('分项成绩'), findsOneWidget);
-    expect(find.text('188'), findsOneWidget);
-    expect(find.text('195'), findsOneWidget);
-    expect(find.text('165'), findsOneWidget);
-    expect(find.text('电子成绩报告单'), findsOneWidget);
-    await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
+    expect(find.text('英语四六级'), findsNothing);
+    expect(find.text('四六级'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
     expect(
       find.text(controller.formatTerm(controller.gradesTerm)),
       findsOneWidget,
@@ -527,7 +523,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('正在下载 · 国内镜像加速'), findsOneWidget);
+    expect(find.text('正在下载安装包'), findsOneWidget);
+    expect(find.textContaining('镜像'), findsNothing);
     expect(find.text('50%'), findsOneWidget);
     expect(find.text('取消下载'), findsOneWidget);
 
@@ -966,7 +963,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(haptics.where((m) => m == 'tickVibrate').length, 1);
 
-    // 3. ExamsScreen removes 四六级 option and uses LiquidButton for term selector
+    // 3. ExamsScreen removes 四六级 option and term selector, keeping clean 待考|已考 segmented bar
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
@@ -976,7 +973,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('四六级'), findsNothing);
-    expect(find.byType(LiquidButton), findsOneWidget);
+    expect(find.byIcon(Icons.date_range_outlined), findsNothing);
+    expect(find.byType(LiquidButton), findsNothing);
     expect(find.byType(LiquidSegmentedControl), findsOneWidget);
   });
 
@@ -1155,6 +1153,246 @@ void main() {
     await diag.up();
     await tester.pumpAndSettle();
     expect(tabIdx, 2);
+  });
+
+  testWidgets(
+      'InteractivePageController keeps buttons tappable mid-flip without bouncing back',
+      (WidgetTester tester) async {
+    final pageCtrl = InteractivePageController();
+    addTearDown(pageCtrl.dispose);
+    int page1Taps = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: PageView(
+            controller: pageCtrl,
+            physics: InteractivePageScrollPhysics(controller: pageCtrl),
+            children: [
+              const Center(child: Text('PAGE_ZERO')),
+              Center(
+                child: ElevatedButton(
+                  onPressed: () => page1Taps++,
+                  child: const Text('TAP_ON_PAGE_ONE'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Start a 360ms page transition and tap the incoming button while animation is still running!
+    unawaited(
+      pageCtrl.animateToPage(
+        1,
+        duration: const Duration(milliseconds: 360),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(pageCtrl.page, greaterThan(0.2));
+    expect(pageCtrl.page, lessThan(0.95));
+
+    await tester.tap(find.text('TAP_ON_PAGE_ONE'));
+    await tester.pumpAndSettle();
+
+    expect(page1Taps, 1);
+    expect(pageCtrl.page, closeTo(1.0, 0.01));
+  });
+
+  testWidgets(
+      'Timetable bottom-right liquid glass 回本周 & course tap shows daily classroom usage',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController();
+    addTearDown(controller.dispose);
+    await controller.enterDemoMode();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: MainShell(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // On current week, floating bottom-right 「回本周」 is hidden
+    expect(find.byKey(const ValueKey('timetable_back_to_current_week')), findsNothing);
+
+    // Swipe left to next week -> bottom-right liquid glass 「回本周」 appears
+    await tester.drag(find.byType(PageView), const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    final backBtn = find.byKey(const ValueKey('timetable_back_to_current_week'));
+    expect(backBtn, findsOneWidget);
+    final backRect = tester.getRect(backBtn);
+    expect(backRect.right, greaterThan(300));
+    expect(backRect.bottom, greaterThan(650));
+
+    // Tap 「回本周」 -> returns to current week and hides pill
+    await tester.tap(backBtn);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('timetable_back_to_current_week')), findsNothing);
+
+    // Tap a course card -> opens 2-page detail sheet: Page 0 = 课程详情 with period badge (no swipe hint!)
+    await tester.tap(find.text('水力学').first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('course_detail_segmented')), findsOneWidget);
+    expect(find.text('课程详情'), findsOneWidget);
+    expect(find.text('教室详情'), findsOneWidget);
+    expect(find.text('第1-2节'), findsOneWidget);
+    expect(find.textContaining('左滑查看'), findsNothing);
+
+    // Swipe left -> Page 1 shows full classroom detail + single 本节课 in schedule row + 一..日 bar
+    await tester.drag(
+      find.byKey(const ValueKey('course_detail_page_view')),
+      const Offset(-320, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('场地课表'), findsOneWidget);
+    expect(find.text('本节课'), findsOneWidget);
+    expect(find.textContaining('第1-2节'), findsAtLeastNWidgets(1));
+    expect(find.text('一'), findsAtLeastNWidgets(1));
+    expect(find.text('日'), findsAtLeastNWidgets(1));
+    expect(find.text('周一'), findsNothing);
+
+    // Pull down inside Page 1 (RoomDetailContent ListView) -> smoothly dismisses the bottom sheet!
+    await tester.drag(find.byType(RoomDetailContent), const Offset(0, 320));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('course_detail_page_view')),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+      'CetGradesBackupSection preserves full CET-4/CET-6 summary and score detail sheet for future re-integration',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController();
+    addTearDown(controller.dispose);
+    await controller.enterDemoMode();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ListView(
+            padding: const EdgeInsets.all(14),
+            children: [CetGradesBackupSection(controller: controller)],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('英语四六级'), findsOneWidget);
+    expect(find.text('548'), findsOneWidget);
+    expect(find.text('486'), findsOneWidget);
+    await tester.tap(find.text('548'));
+    await tester.pumpAndSettle();
+    expect(find.text('分项成绩'), findsOneWidget);
+    expect(find.text('电子成绩报告单'), findsOneWidget);
+  });
+
+  testWidgets(
+      'EmptyRoomScreen switches 此刻空闲 to purple 定位教室 during class & within 10min after end and opens detail',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController();
+    addTearDown(controller.dispose);
+    await controller.enterDemoMode();
+    await controller.switchSeason(ScheduleSeason.winter);
+    // Demo Monday 1-2 (08:00-09:35) has 水力学 @ 1号楼 302 in weeks 1-16;
+    // align termStartMonday so currentTeachingWeek == 1.
+    final now = DateTime.now();
+    final thisMonday = DateTime(now.year, now.month, now.day)
+        .subtract(Duration(days: now.weekday - 1));
+    await controller.updateTermStartDate(thisMonday);
+
+    final mondayInClass = DateTime(
+      thisMonday.year,
+      thisMonday.month,
+      thisMonday.day,
+      8,
+      20,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: AnimatedBuilder(
+            animation: controller,
+            builder: (_, _) => EmptyRoomScreen(
+              controller: controller,
+              clock: () => mondayInClass,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final locateBtn = find.byKey(const ValueKey('empty_room_locate_course_button'));
+    expect(locateBtn, findsOneWidget);
+    expect(find.text('定位教室'), findsOneWidget);
+    expect(find.text('此刻空闲'), findsNothing);
+    final lb = tester.widget<LiquidButton>(locateBtn);
+    expect(lb.surfaceColor, const Color(0xFF7C3AED));
+
+    // Tapping 定位教室 locates the room and opens RoomDetailSheet with weekday!
+    await tester.tap(locateBtn);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('场地课表'), findsOneWidget);
+    expect(find.textContaining('周一'), findsAtLeastNWidgets(1));
+    expect(find.text('1号楼 302'), findsAtLeastNWidgets(1));
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // 11 minutes after 09:35 end (09:46) -> reverts back to teal 此刻空闲!
+    final mondayAfterGrace = DateTime(
+      thisMonday.year,
+      thisMonday.month,
+      thisMonday.day,
+      9,
+      46,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: AnimatedBuilder(
+            animation: controller,
+            builder: (_, _) => EmptyRoomScreen(
+              key: const ValueKey('after_grace'),
+              controller: controller,
+              clock: () => mondayAfterGrace,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('此刻空闲'), findsOneWidget);
+    expect(find.text('定位教室'), findsNothing);
   });
 }
 

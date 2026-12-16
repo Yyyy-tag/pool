@@ -409,12 +409,15 @@ void main() {
       expect(parsed.groups.first.categoryId, '101');
       expect(parsed.groups.first.name, '必修');
       expect(parsed.groups.first.score, 2.8);
-      expect(parsed.groups.first.requiredScore, 4.0);
-      expect(parsed.groups.first.percent, 70);
+      expect(parsed.groups.first.requiredScore, 2.0);
+      expect(parsed.groups.first.effectiveScore, closeTo(1.3, 0.001));
+      expect(parsed.groups.first.percent, 65);
+      expect(parsed.groups.first.isMet, isFalse);
       expect(parsed.groups.first.children.length, 2);
       expect(parsed.groups.first.children[1].categoryId, '1014');
       expect(parsed.groups.first.children[1].score, 2.2);
       expect(parsed.groups.last.score, 1.5);
+      expect(parsed.groups.last.isMet, isTrue);
       expect(parsed.groups.last.children.first.targetScore, 0.0);
 
       // Exact live frant.zq2ke.com /app/h5/studentTranscript/type/grades schema
@@ -1417,9 +1420,11 @@ void main() {
       );
       final routes = AppUpdateService.buildCandidateRoutes(release);
       expect(routes.length, 2);
-      expect(routes[0].label, '国内镜像加速');
+      expect(routes[0].label, '主连接');
+      expect(routes[0].label, isNot(contains('镜像')));
       expect(routes[0].url, release.mirrorUrl);
-      expect(routes[1].label, 'GitHub 原链');
+      expect(routes[1].label, '备用连接');
+      expect(routes[1].label, isNot(contains('镜像')));
       expect(routes[1].url, release.downloadUrl);
 
       const pageOnly = AppReleaseInfo(
@@ -1500,7 +1505,8 @@ void main() {
       expect(res.isSuccess, isTrue);
       expect(res.fromCache, isFalse);
       expect(res.fileSize, fakeApkBytes.length);
-      expect(res.routeLabel, 'GitHub 原链');
+      expect(res.routeLabel, '备用连接');
+      expect(res.routeLabel, isNot(contains('镜像')));
       expect(mirrorHits, 1);
       expect(directHits, 1);
       expect(events.any((e) => e.switchingRoute), isTrue);
@@ -1621,6 +1627,254 @@ void main() {
       await futureP34;
       expect(controller.emptyRooms.map((r) => r.roomId), ['A101']);
       expect(controller.loadedEmptyRoomsQueryKey, queryA.cacheKey);
+    });
+  });
+
+  group('v2.1.25 Core Logic', () {
+    test('ScheduleConfig.findActiveOrRecentCourse matches during class and within 10 min after end', () {
+      final schedule = ScheduleConfig.forSeason(ScheduleSeason.winter);
+      final tt = TimetableData(
+        xnm: '2026',
+        xqm: '3',
+        syncedAt: DateTime(2026, 12, 14),
+        courses: [
+          CourseItem(
+            courseId: 'SL101',
+            name: '水力学',
+            teacher: '张建华',
+            room: '1号楼 302',
+            dayOfWeek: 1, // Monday (08:00 - 09:35)
+            startPeriod: 1,
+            endPeriod: 2,
+            weeksText: '1-16周',
+            weeks: {1, 2, 3},
+          ),
+          CourseItem(
+            courseId: 'SX202',
+            name: '无教室课程',
+            teacher: '李老师',
+            room: '',
+            dayOfWeek: 1,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeksText: '1-16周',
+            weeks: {1, 2, 3},
+          ),
+        ],
+      );
+
+      // Monday 2026-12-14
+      expect(
+        schedule.findActiveOrRecentCourse(
+          tt,
+          currentWeek: 2,
+          now: DateTime(2026, 12, 14, 7, 55),
+        ),
+        isNull,
+      );
+      expect(
+        schedule
+            .findActiveOrRecentCourse(
+              tt,
+              currentWeek: 2,
+              now: DateTime(2026, 12, 14, 8, 15),
+            )
+            ?.name,
+        '水力学',
+      );
+      // 5-min break between period 1 and 2
+      expect(
+        schedule
+            .findActiveOrRecentCourse(
+              tt,
+              currentWeek: 2,
+              now: DateTime(2026, 12, 14, 8, 47),
+            )
+            ?.name,
+        '水力学',
+      );
+      // 7 minutes after 09:35 end -> still within 10-min window
+      expect(
+        schedule
+            .findActiveOrRecentCourse(
+              tt,
+              currentWeek: 2,
+              now: DateTime(2026, 12, 14, 9, 42),
+            )
+            ?.name,
+        '水力学',
+      );
+      // Exact +10:00 boundary (09:45:00)
+      expect(
+        schedule
+            .findActiveOrRecentCourse(
+              tt,
+              currentWeek: 2,
+              now: DateTime(2026, 12, 14, 9, 45, 0),
+            )
+            ?.name,
+        '水力学',
+      );
+      // +10:01 -> expired, back to null
+      expect(
+        schedule.findActiveOrRecentCourse(
+          tt,
+          currentWeek: 2,
+          now: DateTime(2026, 12, 14, 9, 45, 1),
+        ),
+        isNull,
+      );
+      // Empty-room course during 3-4 (10:00) is skipped
+      expect(
+        schedule.findActiveOrRecentCourse(
+          tt,
+          currentWeek: 2,
+          now: DateTime(2026, 12, 14, 10, 0),
+        ),
+        isNull,
+      );
+      // Non-matching teaching week
+      expect(
+        schedule.findActiveOrRecentCourse(
+          tt,
+          currentWeek: 8,
+          now: DateTime(2026, 12, 14, 8, 15),
+        ),
+        isNull,
+      );
+    });
+
+    test('SecondClass enforces 1 credit per 必修 item and 1 total credit for 选修', () {
+      final data = SecondClassData(
+        totalScore: 5.2,
+        targetScore: 5.0,
+        syncedAt: DateTime(2026, 12, 16),
+        groups: const [
+          SecondClassGroup(
+            name: '必修',
+            score: 4.2,
+            requiredScore: 4.0,
+            children: [
+              SecondClassCategory(name: '思想政治素养', score: 0.0, targetScore: 0.0),
+              SecondClassCategory(name: '志愿服务', score: 0.0, targetScore: 0.0),
+              SecondClassCategory(name: '社会实践', score: 0.0, targetScore: 0.0),
+              SecondClassCategory(name: '美育实践', score: 4.2, targetScore: 1.0),
+            ],
+          ),
+          SecondClassGroup(
+            name: '选修',
+            score: 1.0,
+            requiredScore: 1.0,
+            children: [
+              SecondClassCategory(name: '创新创业', score: 0.6, targetScore: 1.0),
+              SecondClassCategory(name: '文体活动', score: 0.4, targetScore: 0.0),
+            ],
+          ),
+        ],
+        records: const [],
+      );
+
+      final req = data.groups[0];
+      final elec = data.groups[1];
+
+      // 必修: 4.2 in one item only satisfies 1 of 4 items (capped at 1.0 -> 25%)
+      expect(req.effectiveRequiredScore, 4.0);
+      expect(req.effectiveScore, 1.0);
+      expect(req.metChildrenCount, 1);
+      expect(req.isMet, isFalse);
+      expect(req.progress, closeTo(0.25, 0.001));
+      for (final c in req.children) {
+        expect(req.childTargetScore(c), 1.0);
+      }
+
+      // 选修: 0.6 + 0.4 = 1.0 total meets the 1-credit elective requirement; no per-child target
+      expect(elec.effectiveRequiredScore, 1.0);
+      expect(elec.isMet, isTrue);
+      expect(elec.progress, closeTo(1.0, 0.001));
+      for (final c in elec.children) {
+        expect(elec.childTargetScore(c), 0.0);
+      }
+
+      // Overall graduation progress: (1.0 + 1.0) / 5.0 = 40%, not all met
+      expect(data.effectiveTargetScore, 5.0);
+      expect(data.effectiveEarnedScore, 2.0);
+      expect(data.progress, closeTo(0.4, 0.001));
+      expect(data.isAllMet, isFalse);
+    });
+
+    test('HubCloudService cleans verbose GitHub notes and auto-syncs missing Worker notes', () async {
+      final cleaned = HubCloudService.cleanReleaseNotes('''
+对比上一版本 `v2.1.24`，本次 `v2.1.25` 主要更新内容如下：
+> 涉及模块：课表 · 空教室
+
+### ✨ 新增与改进
+- **课表**新增液态玻璃回本周按钮
+- 空教室新增定位教室功能
+
+### 📦 安装包信息
+- **文件名**：`shuichi-v2.1.25.apk`
+- **SHA-256**：`deadbeef`
+- **国内镜像加速直链**：https://ghfast.top/https://github.com/Yyyy-tag/pool/releases/download/v2.1.25/shuichi-v2.1.25.apk
+''');
+      expect(cleaned, '- 课表新增液态玻璃回本周按钮\n- 空教室新增定位教室功能');
+      expect(cleaned, isNot(contains('镜像')));
+      expect(cleaned, isNot(contains('SHA-256')));
+
+      // When Worker returns empty notes, HubCloudService supplements from GitHub
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.path.endsWith('/api/v1/bootstrap')) {
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'ok': true,
+                    'latestRelease': {
+                      'version': '2.1.25',
+                      'notes': '',
+                      'downloadUrl':
+                          'https://github.com/Yyyy-tag/pool/releases/download/v2.1.25/shuichi-v2.1.25.apk',
+                    },
+                  },
+                ),
+              );
+              return;
+            }
+            if (options.path.contains('releases/latest')) {
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'tag_name': 'v2.1.25',
+                    'body': '- 自动同步的精简更新日志',
+                    'assets': [
+                      {
+                        'name': 'shuichi-v2.1.25.apk',
+                        'browser_download_url':
+                            'https://github.com/Yyyy-tag/pool/releases/download/v2.1.25/shuichi-v2.1.25.apk',
+                      }
+                    ],
+                  },
+                ),
+              );
+              return;
+            }
+            handler.reject(DioException(requestOptions: options));
+          },
+        ),
+      );
+      final hub = HubCloudService(
+        dio: dio,
+        cloudApiBaseUrl: 'https://pool-test.example.com',
+        githubLatestReleaseApiUrl: 'https://api.github.com/repos/test/pool/releases/latest',
+      );
+      final boot = await hub.fetchBootstrap();
+      expect(boot?.latestRelease?.version, '2.1.25');
+      expect(boot?.latestRelease?.notes, '- 自动同步的精简更新日志');
     });
   });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/app_controller.dart';
 import '../liquid_glass/liquid_glass.dart';
+import '../widgets/interactive_page_view.dart';
 import '../widgets/shuichi_hub_button.dart';
 import 'exams_screen.dart';
 import 'grades_screen.dart';
@@ -20,12 +21,12 @@ class AcademicsScreen extends StatefulWidget {
 
 class _AcademicsScreenState extends State<AcademicsScreen> {
   int _segment = 0; // 0 = 成绩, 1 = 考试
-  late final PageController _pageController;
+  late final InteractivePageController _pageController;
 
   @override
   void initState() {
     super.initState();
-    _pageController = PageController(initialPage: 0);
+    _pageController = InteractivePageController(initialPage: 0);
   }
 
   @override
@@ -59,6 +60,7 @@ class _AcademicsScreenState extends State<AcademicsScreen> {
           top: ScheduleGridMetrics.headerHeight + 0.8,
           child: PageView(
             controller: _pageController,
+            physics: InteractivePageScrollPhysics(controller: _pageController),
             onPageChanged: (page) {
               if (_segment != page) {
                 setState(() => _segment = page);

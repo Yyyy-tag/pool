@@ -8,6 +8,7 @@ import '../../core/haptics.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../liquid_glass/liquid_glass.dart';
+import '../widgets/interactive_page_view.dart';
 import '../widgets/room_detail_sheet.dart';
 import '../widgets/shuichi_hub_button.dart';
 import '../widgets/shuichi_refresh_wrapper.dart';
@@ -53,8 +54,13 @@ class _WingSectionEntry extends _RoomListEntry {
 ///   "4b4" -> 4号楼B栋4层 first).
 class EmptyRoomScreen extends StatefulWidget {
   final AppController controller;
+  final DateTime Function()? clock;
 
-  const EmptyRoomScreen({super.key, required this.controller});
+  const EmptyRoomScreen({
+    super.key,
+    required this.controller,
+    this.clock,
+  });
 
   @override
   State<EmptyRoomScreen> createState() => _EmptyRoomScreenState();
@@ -64,28 +70,35 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     with WidgetsBindingObserver {
   static const int _totalWeeks = 20;
   static const double _leftRailWidth = 64.0;
+  static const Color _locatePurple = Color(0xFF7C3AED);
 
   // Selected date (controls queried empty classrooms) vs browsed week (weekday PageView)
   late int _selectedWeek;
   late int _selectedDayOfWeek;
   late int _browsedWeek;
-  late PageController _weekdayPageController;
+  late InteractivePageController _weekdayPageController;
   late Set<int> _selectedPeriods;
   bool _isNowPresetActive = true;
 
   // Wings default COLLAPSED; floors inside expanded wings default EXPANDED
   final Set<String> _expandedWings = {};
   final Set<String> _collapsedFloors = {};
+  final ScrollController _roomsScrollCtrl = ScrollController();
 
   // Search state + keyboard auto-dismiss tracking
   bool _searchVisible = false;
   bool _keyboardWasVisible = false;
   bool _openingRoomSheet = false;
+  EmptyRoomItem? _locatedRoomFallback;
+  String? _lastLocateCourseKey;
   final _keywordCtrl = TextEditingController();
   final _searchFocusNode = FocusNode();
   Timer? _debounce;
   Timer? _prefetchTimer;
   Timer? _catalogTimer;
+  Timer? _locateClockTimer;
+
+  DateTime get _now => widget.clock?.call() ?? DateTime.now();
 
   static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
   static const _periodBlocks = [
@@ -101,13 +114,25 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final now = DateTime.now();
+    final now = _now;
     _selectedWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
     _selectedDayOfWeek = now.weekday;
     _browsedWeek = _selectedWeek;
-    _weekdayPageController = PageController(initialPage: _browsedWeek - 1);
+    _weekdayPageController =
+        InteractivePageController(initialPage: _browsedWeek - 1);
     _selectedPeriods =
         widget.controller.scheduleConfig.currentPeriodBlock(now).toSet();
+
+    _locateClockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted) return;
+      final cur = _activeLocateCourse(_now);
+      final key = cur == null
+          ? null
+          : '${cur.courseId}|${cur.dayOfWeek}|${cur.startPeriod}|${cur.room}';
+      if (key != _lastLocateCourseKey) {
+        setState(() => _lastLocateCourseKey = key);
+      }
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -127,10 +152,21 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     _debounce?.cancel();
     _prefetchTimer?.cancel();
     _catalogTimer?.cancel();
+    _locateClockTimer?.cancel();
+    _roomsScrollCtrl.dispose();
     _weekdayPageController.dispose();
     _keywordCtrl.dispose();
     _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  CourseItem? _activeLocateCourse(DateTime now) {
+    final curWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
+    return widget.controller.scheduleConfig.findActiveOrRecentCourse(
+      widget.controller.timetable,
+      currentWeek: curWeek,
+      now: now,
+    );
   }
 
   @override
@@ -172,6 +208,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     setState(() {
       _searchVisible = false;
       _keyboardWasVisible = false;
+      _locatedRoomFallback = null;
       _keywordCtrl.clear();
     });
   }
@@ -280,7 +317,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
 
   void _applyNowPreset() {
     _debounce?.cancel();
-    final now = DateTime.now();
+    final now = _now;
     final curWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
     setState(() {
       _isNowPresetActive = true;
@@ -298,6 +335,99 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
       );
     }
     _runQuery(forceRefresh: false);
+  }
+
+  /// Locates the student's active (or just-ended <= 10 min) class room on
+  /// screen and immediately opens its detail sheet for today's room usage.
+  Future<void> _locateCourseClassroom(CourseItem course) async {
+    _debounce?.cancel();
+    final now = _now;
+    final curWeek = widget.controller.currentTeachingWeek.clamp(1, _totalWeeks);
+    final todayDay = now.weekday;
+
+    if (_selectedWeek != curWeek ||
+        _browsedWeek != curWeek ||
+        _selectedDayOfWeek != todayDay) {
+      setState(() {
+        _selectedWeek = curWeek;
+        _browsedWeek = curWeek;
+        _selectedDayOfWeek = todayDay;
+        _isNowPresetActive = true;
+      });
+      if (_weekdayPageController.hasClients) {
+        _weekdayPageController.animateToPage(
+          curWeek - 1,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      unawaited(_runQuery(forceRefresh: false));
+    }
+
+    final room = await widget.controller.resolveRoomForCourse(course);
+    if (!mounted) return;
+
+    // Check if the classroom is currently visible in the free-rooms list
+    final freeRooms = widget.controller.emptyRooms;
+    final normTarget = EmptyRoomItem.normalizeForSearch(room.roomName);
+    final inFreeList = freeRooms.any(
+      (r) =>
+          (room.roomId.isNotEmpty && r.roomId == room.roomId) ||
+          (room.roomCode.isNotEmpty && r.roomCode == room.roomCode) ||
+          r.roomName == room.roomName ||
+          (normTarget.isNotEmpty &&
+              EmptyRoomItem.normalizeForSearch(r.roomName) == normTarget),
+    );
+
+    if (inFreeList) {
+      final bKey = room.buildingGroupKey;
+      final wingName = bKey == 'other'
+          ? room.actualBuildingName
+          : (room.wingLabel.isNotEmpty ? room.wingLabel : '主楼');
+      final wingId = '$bKey::$wingName';
+      final floorId = '$wingId::${room.inferredFloor}';
+      setState(() {
+        _searchVisible = false;
+        _keywordCtrl.clear();
+        _locatedRoomFallback = null;
+        _expandedWings.add(wingId);
+        _collapsedFloors.remove(floorId);
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_roomsScrollCtrl.hasClients) return;
+        final entries = _buildSectionEntries(freeRooms);
+        final idx = entries.indexWhere(
+          (e) => e is _WingSectionEntry && e.wingId == wingId,
+        );
+        if (idx >= 0) {
+          final targetOffset = (idx * 56.0).clamp(
+            0.0,
+            _roomsScrollCtrl.position.maxScrollExtent,
+          );
+          _roomsScrollCtrl.animateTo(
+            targetOffset,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+    } else {
+      // Room is currently occupied (in class!) — locate it cleanly via search
+      // results without popping up the soft keyboard.
+      _searchFocusNode.unfocus();
+      setState(() {
+        _locatedRoomFallback = room;
+        _searchVisible = true;
+        _keyboardWasVisible = false;
+        _keywordCtrl.text = room.roomName;
+      });
+    }
+
+    await _openRoomDetail(
+      room,
+      weekOverride: curWeek,
+      dayOverride: todayDay,
+    );
   }
 
   void _onSelectDate(int week, int day) {
@@ -346,7 +476,11 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     });
   }
 
-  Future<void> _openRoomDetail(EmptyRoomItem room) async {
+  Future<void> _openRoomDetail(
+    EmptyRoomItem room, {
+    int? weekOverride,
+    int? dayOverride,
+  }) async {
     if (_openingRoomSheet) return;
     _openingRoomSheet = true;
     _keyboardWasVisible = false;
@@ -370,8 +504,8 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
         context,
         controller: widget.controller,
         room: room,
-        initialWeek: _selectedWeek,
-        initialDayOfWeek: _selectedDayOfWeek,
+        initialWeek: weekOverride ?? _selectedWeek,
+        initialDayOfWeek: dayOverride ?? _selectedDayOfWeek,
       );
     } finally {
       _keyboardWasVisible = false;
@@ -480,6 +614,13 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     for (final r in currentFreeRooms) {
       combined['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
     }
+    final fallback = _locatedRoomFallback;
+    if (fallback != null && fallback.roomName.trim().isNotEmpty) {
+      combined.putIfAbsent(
+        '${fallback.roomId}|${fallback.roomCode}|${fallback.roomName}',
+        () => fallback,
+      );
+    }
 
     final matches = <({EmptyRoomItem room, bool isFreeNow, int rank})>[];
     for (final e in combined.entries) {
@@ -508,8 +649,12 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = _now;
     final today = DateTime(now.year, now.month, now.day);
+    final activeLocateCourse = _activeLocateCourse(now);
+    _lastLocateCourseKey = activeLocateCourse == null
+        ? null
+        : '${activeLocateCourse.courseId}|${activeLocateCourse.dayOfWeek}|${activeLocateCourse.startPeriod}|${activeLocateCourse.room}';
     final hasPeriodSelected = _selectedPeriods.isNotEmpty;
     final term = widget.controller.selectedTerm;
     final expectedQueryKey = hasPeriodSelected
@@ -706,37 +851,55 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                       ),
                       const SizedBox(width: 4),
                       LiquidButton(
+                        key: ValueKey(
+                          activeLocateCourse != null
+                              ? 'empty_room_locate_course_button'
+                              : 'empty_room_now_preset_button',
+                        ),
                         useBackdropShader: false,
                         borderRadius: BorderRadius.circular(999),
-                        surfaceColor: _isNowPresetActive && hasPeriodSelected
-                            ? const Color(0xFF00897B)
-                            : const Color(0xFF00897B).withValues(alpha: 0.12),
-                        elevationOpacity:
-                            _isNowPresetActive && hasPeriodSelected ? 0.18 : 0.0,
+                        surfaceColor: activeLocateCourse != null
+                            ? _locatePurple
+                            : (_isNowPresetActive && hasPeriodSelected
+                                ? const Color(0xFF00897B)
+                                : const Color(0xFF00897B)
+                                    .withValues(alpha: 0.12)),
+                        elevationOpacity: activeLocateCourse != null
+                            ? 0.24
+                            : (_isNowPresetActive && hasPeriodSelected
+                                ? 0.18
+                                : 0.0),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 5.5,
                         ),
-                        onTap: _applyNowPreset,
+                        onTap: activeLocateCourse != null
+                            ? () => _locateCourseClassroom(activeLocateCourse)
+                            : _applyNowPreset,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.bolt_rounded,
+                              activeLocateCourse != null
+                                  ? Icons.my_location_rounded
+                                  : Icons.bolt_rounded,
                               size: 14.5,
-                              color: _isNowPresetActive && hasPeriodSelected
+                              color: activeLocateCourse != null ||
+                                      (_isNowPresetActive && hasPeriodSelected)
                                   ? Colors.white
                                   : const Color(0xFF00897B),
                             ),
-                            const SizedBox(width: 2),
+                            const SizedBox(width: 2.5),
                             Text(
-                              '此刻空闲',
+                              activeLocateCourse != null ? '定位教室' : '此刻空闲',
                               maxLines: 1,
                               softWrap: false,
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: _isNowPresetActive && hasPeriodSelected
+                                color: activeLocateCourse != null ||
+                                        (_isNowPresetActive &&
+                                            hasPeriodSelected)
                                     ? Colors.white
                                     : const Color(0xFF00897B),
                               ),
@@ -793,6 +956,9 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                           child: PageView.builder(
                             key: const ValueKey('empty_room_weekday_pager'),
                             controller: _weekdayPageController,
+                            physics: InteractivePageScrollPhysics(
+                              controller: _weekdayPageController,
+                            ),
                             itemCount: _totalWeeks,
                             onPageChanged: (page) {
                               final nextWeek = page + 1;
@@ -940,29 +1106,49 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                           decoration: BoxDecoration(
                                             color: selected
                                                 ? primary
-                                                : Colors.white
-                                                    .withValues(alpha: 0.80),
+                                                : Colors.white,
                                             borderRadius:
                                                 BorderRadius.circular(13),
                                             border: Border.all(
                                               color: selected
                                                   ? Colors.white
                                                       .withValues(alpha: 0.35)
-                                                  : Colors.white
-                                                      .withValues(alpha: 0.92),
-                                              width: 1.0,
+                                                  : const Color(0xFF0F172A)
+                                                      .withValues(alpha: 0.075),
+                                              width: selected ? 1.0 : 0.9,
                                             ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: selected
-                                                    ? primary
-                                                        .withValues(alpha: 0.28)
-                                                    : Colors.black.withValues(
-                                                        alpha: 0.03),
-                                                blurRadius: selected ? 10 : 4,
-                                                offset: const Offset(0, 2),
-                                              ),
-                                            ],
+                                            boxShadow: selected
+                                                ? [
+                                                    BoxShadow(
+                                                      color: primary.withValues(
+                                                          alpha: 0.36),
+                                                      blurRadius: 11,
+                                                      spreadRadius: -1,
+                                                      offset:
+                                                          const Offset(0, 3),
+                                                    ),
+                                                  ]
+                                                : [
+                                                    BoxShadow(
+                                                      color: const Color(
+                                                              0xFF0F172A)
+                                                          .withValues(
+                                                              alpha: 0.11),
+                                                      blurRadius: 8,
+                                                      spreadRadius: -1,
+                                                      offset:
+                                                          const Offset(0, 2.5),
+                                                    ),
+                                                    BoxShadow(
+                                                      color: const Color(
+                                                              0xFF0F172A)
+                                                          .withValues(
+                                                              alpha: 0.045),
+                                                      blurRadius: 2,
+                                                      offset:
+                                                          const Offset(0, 1),
+                                                    ),
+                                                  ],
                                           ),
                                           clipBehavior: Clip.antiAlias,
                                           child: Material(
@@ -1146,6 +1332,8 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                                                 : ListView.builder(
                                                     key: const ValueKey(
                                                         'rooms_list'),
+                                                    controller:
+                                                        _roomsScrollCtrl,
                                                     padding: EdgeInsets.fromLTRB(
                                                       10,
                                                       6,

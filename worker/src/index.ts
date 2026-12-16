@@ -14,8 +14,10 @@ import {
   buildMirrorUrl,
   checkRateLimit,
   clampString,
+  compareSemver,
   CORS_HEADERS,
   errorResponse,
+  formatReleaseNotesForApp,
   hashAdminPassword,
   hashClientIp,
   isAuthorizedAdminAsync,
@@ -89,23 +91,41 @@ async function handleBootstrap(request: Request, env: Env): Promise<Response> {
   }
   const mirrorPrefix = await getEffectiveMirrorPrefix(env, remoteConfig);
 
-  // 1. Resolve latest release: prefer D1 managed release, fall back to cached GitHub Releases.
+  // 1. Resolve latest release: compare D1 manual override against latest GitHub Release.
+  //    If a newer GitHub Release exists without being manually pushed in /admin,
+  //    automatically serve the GitHub Release (with its synced changelog notes!).
   let latestRelease: ReleasePayload | null = null;
-  const managed = await env.DB.prepare(
-    `SELECT version, build_number, notes, download_url, mirror_url,
-            min_supported_build, force_update, published_at
-       FROM releases
-      WHERE is_active = 1
-      ORDER BY build_number DESC, published_at DESC
-      LIMIT 1`,
-  ).first<ReleaseRow>();
+  const [managed, ghRelease] = await Promise.all([
+    env.DB.prepare(
+      `SELECT version, build_number, notes, download_url, mirror_url,
+              min_supported_build, force_update, published_at
+         FROM releases
+        WHERE is_active = 1
+        ORDER BY build_number DESC, published_at DESC
+        LIMIT 1`,
+    ).first<ReleaseRow>(),
+    fetchLatestGitHubRelease(env, mirrorPrefix).catch(() => null),
+  ]);
 
-  if (managed) {
+  const managedVersion = managed ? managed.version.replace(/^[vV]/, '') : '';
+  const ghIsNewer =
+    Boolean(ghRelease) &&
+    (!managed || compareSemver(ghRelease!.version, managedVersion) > 0);
+
+  if (ghIsNewer && ghRelease) {
+    latestRelease = ghRelease;
+  } else if (managed) {
     const repo = (env.GITHUB_REPO ?? 'Yyyy-tag/pool').trim();
+    const sameAsGh =
+      Boolean(ghRelease) &&
+      compareSemver(ghRelease!.version, managedVersion) === 0;
+    const rawNotes = managed.notes.trim()
+      ? formatReleaseNotesForApp(managed.notes)
+      : (sameAsGh ? ghRelease!.notes : '');
     latestRelease = {
-      version: managed.version.replace(/^[vV]/, ''),
+      version: managedVersion,
       buildNumber: managed.build_number,
-      notes: managed.notes,
+      notes: rawNotes,
       downloadUrl: managed.download_url,
       mirrorUrl:
         managed.mirror_url ||
@@ -119,7 +139,7 @@ async function handleBootstrap(request: Request, env: Env): Promise<Response> {
       source: 'd1',
     };
   } else {
-    latestRelease = await fetchLatestGitHubRelease(env, mirrorPrefix);
+    latestRelease = ghRelease;
   }
 
   // 2. Resolve active announcement applicable to current time & build range.

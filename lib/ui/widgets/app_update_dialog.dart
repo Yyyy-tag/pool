@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../models/hub_models.dart';
 import '../../services/app_update_service.dart';
+import '../../services/hub_cloud_service.dart';
 import '../liquid_glass/liquid_glass.dart';
 
 enum _UpdatePhase {
@@ -116,7 +117,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
       _progress = AppUpdateProgress(
         receivedBytes: 0,
         totalBytes: -1,
-        routeLabel: _routes.isNotEmpty ? _routes.first.label : '官方线路',
+        routeLabel: _routes.isNotEmpty ? _routes.first.label : '',
         routeIndex: 0,
         routeCount: _routes.length,
       );
@@ -299,11 +300,21 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
                     maxHeight: _phase == _UpdatePhase.idle ? 220 : 120,
                   ),
                   child: SingleChildScrollView(
-                    child: Text(
-                      widget.release.notes.isNotEmpty
-                          ? widget.release.notes
-                          : '包含体验优化与问题修复。',
-                      style: const TextStyle(fontSize: 13.5, height: 1.45),
+                    child: Builder(
+                      builder: (context) {
+                        final cleaned = HubCloudService.cleanReleaseNotes(
+                          widget.release.notes,
+                        );
+                        final displayNotes = cleaned.isNotEmpty
+                            ? cleaned
+                            : (widget.release.notes.trim().isNotEmpty
+                                ? widget.release.notes.trim()
+                                : '包含体验优化与问题修复。');
+                        return Text(
+                          displayNotes,
+                          style: const TextStyle(fontSize: 13.5, height: 1.5),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -371,9 +382,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
               ),
             FilledButton(
               onPressed: _openInBrowser,
-              child: Text(
-                widget.release.mirrorUrl.isNotEmpty ? '加速下载' : '前往下载',
-              ),
+              child: const Text('前往下载'),
             ),
           ];
         }
@@ -469,11 +478,11 @@ class _DownloadProgressCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = progress;
-    final routeText = p == null
+    final statusText = p == null
         ? '准备下载...'
         : p.switchingRoute
-            ? '正在切换至 ${p.routeLabel}...'
-            : '正在下载 · ${p.routeLabel}';
+            ? '正在切换连接重试...'
+            : '正在下载安装包';
     final percentText = p?.percent != null ? '${p!.percent}%' : '';
     final sizeText = p != null && p.receivedBytes > 0
         ? p.formattedSizeProgress
@@ -494,7 +503,7 @@ class _DownloadProgressCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  routeText,
+                  statusText,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
