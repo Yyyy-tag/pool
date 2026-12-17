@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lottie/lottie.dart';
+import 'package:hbwe_jwxt/core/app_theme.dart';
 import 'package:hbwe_jwxt/core/bitmask_utils.dart';
 import 'package:hbwe_jwxt/core/constants.dart';
 import 'package:hbwe_jwxt/core/rsa_encryptor.dart';
@@ -1875,6 +1876,59 @@ void main() {
       final boot = await hub.fetchBootstrap();
       expect(boot?.latestRelease?.version, '2.1.25');
       expect(boot?.latestRelease?.notes, '- 自动同步的精简更新日志');
+    });
+
+    test(
+        'UiPreferences defaults to pastel Soft-Glow cards and AppTheme assigns 20 unique non-repeating course colors',
+        () {
+      const defPrefs = UiPreferences();
+      expect(defPrefs.cardStyle, TimetableCardStyle.pastel);
+
+      // Legacy v1 preferences (without cardStyleSchema) migrate cleanly to pastel once
+      final legacy = UiPreferences.fromJsonString(
+        '{"defaultTab":"timetable","cardStyle":"vibrant"}',
+      );
+      expect(legacy.cardStyle, TimetableCardStyle.pastel);
+
+      // Explicit v2 user selection of vibrant persists across reloads
+      final explicitVibrant = UiPreferences.fromJsonString(
+        defPrefs.copyWith(cardStyle: TimetableCardStyle.vibrant).toJsonString(),
+      );
+      expect(explicitVibrant.cardStyle, TimetableCardStyle.vibrant);
+
+      // 20 distinct courses in one semester receive 20 unique colors (zero duplicates!)
+      expect(AppTheme.courseColors.length, greaterThanOrEqualTo(20));
+      const courses = [
+        '水力学',
+        '工程测量',
+        '高等数学A',
+        '大学英语',
+        '理论力学',
+        '材料力学',
+        '结构力学',
+        '土力学',
+        '工程地质',
+        '水工建筑物',
+        '水利工程施工',
+        '水文学原理',
+        '水资源规划',
+        '钢筋混凝土结构',
+        '计算机程序设计',
+        '概率论与数理统计',
+        '线性代数',
+        '马克思主义基本原理',
+        '工程制图与CAD',
+        '泵站与水电站',
+      ];
+      final colorMap = AppTheme.buildCourseColorMap(courses);
+      expect(colorMap.length, courses.length);
+      expect(colorMap.values.toSet().length, courses.length);
+
+      // Same course resolves deterministically across calls
+      final colorMapShuffled = AppTheme.buildCourseColorMap(courses.reversed);
+      for (final c in courses) {
+        expect(colorMapShuffled[c], colorMap[c]);
+      }
     });
   });
 }

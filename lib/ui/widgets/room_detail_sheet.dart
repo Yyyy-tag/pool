@@ -17,6 +17,7 @@ Future<void> showRoomDetailSheet(
   required int initialWeek,
   required int initialDayOfWeek,
   CourseItem? highlightedCourse,
+  Color? highlightedCourseColor,
   bool resolveCourseRoom = false,
 }) {
   return showLiquidBottomSheet<void>(
@@ -35,6 +36,7 @@ Future<void> showRoomDetailSheet(
           initialDayOfWeek: initialDayOfWeek,
           scrollController: scrollCtrl,
           highlightedCourse: highlightedCourse,
+          highlightedCourseColor: highlightedCourseColor,
           resolveCourseRoom: resolveCourseRoom,
         ),
       ),
@@ -52,6 +54,7 @@ class RoomDetailContent extends StatefulWidget {
   final int initialDayOfWeek;
   final ScrollController? scrollController;
   final CourseItem? highlightedCourse;
+  final Color? highlightedCourseColor;
   final bool resolveCourseRoom;
   final EdgeInsetsGeometry padding;
 
@@ -63,6 +66,7 @@ class RoomDetailContent extends StatefulWidget {
     required this.initialDayOfWeek,
     this.scrollController,
     this.highlightedCourse,
+    this.highlightedCourseColor,
     this.resolveCourseRoom = false,
     this.padding = const EdgeInsets.fromLTRB(20, 0, 20, 24),
   });
@@ -260,8 +264,10 @@ class _RoomDetailContentState extends State<RoomDetailContent>
     final course = widget.highlightedCourse;
     final courseInWeek =
         course != null && course.isInWeek(widget.initialWeek);
-    final courseColor =
-        course != null ? AppTheme.colorForCourse(course.name) : null;
+    final courseColor = course != null
+        ? (widget.highlightedCourseColor ??
+            AppTheme.colorForCourse(course.name))
+        : null;
 
     return ListView(
       controller: widget.scrollController,

@@ -84,6 +84,9 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   final Set<String> _expandedWings = {};
   final Set<String> _collapsedFloors = {};
   final ScrollController _roomsScrollCtrl = ScrollController();
+  List<EmptyRoomItem> _lastDisplayRooms = const [];
+  double _savedRoomsScrollOffset = 0.0;
+  bool _roomsListMounted = false;
 
   // Search state + keyboard auto-dismiss tracking
   bool _searchVisible = false;
@@ -120,6 +123,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     _browsedWeek = _selectedWeek;
     _weekdayPageController =
         InteractivePageController(initialPage: _browsedWeek - 1);
+    _roomsScrollCtrl.addListener(_onRoomsScroll);
     _selectedPeriods =
         widget.controller.scheduleConfig.currentPeriodBlock(now).toSet();
 
@@ -153,11 +157,37 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     _prefetchTimer?.cancel();
     _catalogTimer?.cancel();
     _locateClockTimer?.cancel();
+    _roomsScrollCtrl.removeListener(_onRoomsScroll);
     _roomsScrollCtrl.dispose();
     _weekdayPageController.dispose();
     _keywordCtrl.dispose();
     _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onRoomsScroll() {
+    if (_roomsScrollCtrl.hasClients && _roomsScrollCtrl.position.hasPixels) {
+      _savedRoomsScrollOffset = _roomsScrollCtrl.offset;
+    }
+  }
+
+  void _scheduleScrollRestoreIfRemounted(bool showRoomsList) {
+    if (!showRoomsList) {
+      _roomsListMounted = false;
+      return;
+    }
+    if (_roomsListMounted) return;
+    _roomsListMounted = true;
+    final target = _savedRoomsScrollOffset;
+    if (target <= 1.0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_roomsScrollCtrl.hasClients) return;
+      final clamped =
+          target.clamp(0.0, _roomsScrollCtrl.position.maxScrollExtent);
+      if ((_roomsScrollCtrl.offset - clamped).abs() > 1.0) {
+        _roomsScrollCtrl.jumpTo(clamped);
+      }
+    });
   }
 
   CourseItem? _activeLocateCourse(DateTime now) {
@@ -678,6 +708,14 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
     final loading = hasPeriodSelected &&
         error == null &&
         (widget.controller.loadingRooms || !matchesLoadedSlot);
+    if (matchesLoadedSlot && error == null) {
+      _lastDisplayRooms = currentFreeRooms;
+    }
+    // Keep the previously loaded room list mounted during time-slot switches &
+    // refreshes so `_roomsScrollCtrl` never detaches or jumps back to top!
+    final displayRooms = matchesLoadedSlot
+        ? currentFreeRooms
+        : (loading ? _lastDisplayRooms : const <EmptyRoomItem>[]);
     final queryText = _keywordCtrl.text.trim();
     final showingSearchResults = _searchVisible && queryText.isNotEmpty;
 
@@ -687,8 +725,11 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
         JwxtConstants.monthClosestTo(selectedDate, browsedMonday);
 
     final sectionEntries = (!showingSearchResults && hasPeriodSelected)
-        ? _buildSectionEntries(currentFreeRooms)
+        ? _buildSectionEntries(displayRooms)
         : const <_RoomListEntry>[];
+    final showRoomsList =
+        hasPeriodSelected && error == null && sectionEntries.isNotEmpty;
+    _scheduleScrollRestoreIfRemounted(showRoomsList);
 
     final searchResults = showingSearchResults
         ? _searchAllRooms(queryText, currentFreeRooms)
@@ -1258,101 +1299,133 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
                               : ShuichiRefreshWrapper(
                                   onRefresh: () =>
                                       _runQuery(forceRefresh: true),
-                                  child: AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 140),
-                                    switchInCurve: Curves.easeOutCubic,
-                                    switchOutCurve: Curves.easeInCubic,
-                                    child: loading && currentFreeRooms.isEmpty
-                                        ? const Center(
-                                            key: ValueKey('rooms_loading'),
-                                            child: CircularProgressIndicator(),
-                                          )
-                                        : error != null
-                                            ? ListView(
-                                                key: const ValueKey(
-                                                    'rooms_error'),
-                                                padding:
-                                                    const EdgeInsets.all(24),
-                                                children: [
-                                                  const SizedBox(height: 44),
-                                                  Icon(Icons.wifi_off_rounded,
-                                                      size: 44,
-                                                      color: Colors
-                                                          .orange.shade400),
-                                                  const SizedBox(height: 10),
-                                                  Text(
-                                                    error,
-                                                    textAlign: TextAlign.center,
-                                                    style: const TextStyle(
-                                                        fontSize: 13.5),
-                                                  ),
-                                                  const SizedBox(height: 12),
-                                                  Center(
-                                                    child: FilledButton.tonal(
-                                                      onPressed: () =>
-                                                          _runQuery(
-                                                              forceRefresh:
-                                                                  true),
-                                                      child: const Text('重试'),
-                                                    ),
-                                                  ),
-                                                ],
+                                  child: Stack(
+                                    children: [
+                                      AnimatedSwitcher(
+                                        duration:
+                                            const Duration(milliseconds: 140),
+                                        switchInCurve: Curves.easeOutCubic,
+                                        switchOutCurve: Curves.easeInCubic,
+                                        child: loading && displayRooms.isEmpty
+                                            ? const Center(
+                                                key: ValueKey('rooms_loading'),
+                                                child:
+                                                    CircularProgressIndicator(),
                                               )
-                                            : sectionEntries.isEmpty
+                                            : error != null
                                                 ? ListView(
                                                     key: const ValueKey(
-                                                        'rooms_empty'),
+                                                        'rooms_error'),
                                                     padding:
                                                         const EdgeInsets.all(
-                                                            28),
+                                                            24),
                                                     children: [
                                                       const SizedBox(
-                                                          height: 52),
+                                                          height: 44),
                                                       Icon(
-                                                        Icons
-                                                            .meeting_room_outlined,
-                                                        size: 46,
-                                                        color: Colors
-                                                            .grey.shade400,
-                                                      ),
+                                                          Icons
+                                                              .wifi_off_rounded,
+                                                          size: 44,
+                                                          color: Colors
+                                                              .orange.shade400),
                                                       const SizedBox(
                                                           height: 10),
-                                                      const Text(
-                                                        '暂无空闲教室',
+                                                      Text(
+                                                        error,
                                                         textAlign:
                                                             TextAlign.center,
-                                                        style: TextStyle(
-                                                          fontSize: 15,
-                                                          fontWeight:
-                                                              FontWeight.w800,
+                                                        style: const TextStyle(
+                                                            fontSize: 13.5),
+                                                      ),
+                                                      const SizedBox(
+                                                          height: 12),
+                                                      Center(
+                                                        child:
+                                                            FilledButton.tonal(
+                                                          onPressed: () =>
+                                                              _runQuery(
+                                                                  forceRefresh:
+                                                                      true),
+                                                          child:
+                                                              const Text('重试'),
                                                         ),
                                                       ),
                                                     ],
                                                   )
-                                                : ListView.builder(
-                                                    key: const ValueKey(
-                                                        'rooms_list'),
-                                                    controller:
-                                                        _roomsScrollCtrl,
-                                                    padding: EdgeInsets.fromLTRB(
-                                                      10,
-                                                      6,
-                                                      12,
-                                                      AppTheme
-                                                          .dockBottomClearance(
-                                                        context,
-                                                      ),
-                                                    ),
-                                                    addAutomaticKeepAlives:
-                                                        false,
-                                                    itemCount:
-                                                        sectionEntries.length,
-                                                    itemBuilder:
-                                                        (context, idx) =>
+                                                : sectionEntries.isEmpty
+                                                    ? ListView(
+                                                        key: const ValueKey(
+                                                            'rooms_empty'),
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .all(28),
+                                                        children: [
+                                                          const SizedBox(
+                                                              height: 52),
+                                                          Icon(
+                                                            Icons
+                                                                .meeting_room_outlined,
+                                                            size: 46,
+                                                            color: Colors
+                                                                .grey.shade400,
+                                                          ),
+                                                          const SizedBox(
+                                                              height: 10),
+                                                          const Text(
+                                                            '暂无空闲教室',
+                                                            textAlign: TextAlign
+                                                                .center,
+                                                            style: TextStyle(
+                                                              fontSize: 15,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w800,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      )
+                                                    : ListView.builder(
+                                                        key: const ValueKey(
+                                                            'rooms_list'),
+                                                        controller:
+                                                            _roomsScrollCtrl,
+                                                        padding:
+                                                            EdgeInsets.fromLTRB(
+                                                          10,
+                                                          6,
+                                                          12,
+                                                          AppTheme
+                                                              .dockBottomClearance(
+                                                            context,
+                                                          ),
+                                                        ),
+                                                        addAutomaticKeepAlives:
+                                                            false,
+                                                        itemCount:
+                                                            sectionEntries
+                                                                .length,
+                                                        itemBuilder: (context,
+                                                                idx) =>
                                                             _buildSectionItem(
                                                                 sectionEntries[
                                                                     idx]),
-                                                  ),
+                                                      ),
+                                      ),
+                                      if (loading && displayRooms.isNotEmpty)
+                                        Positioned(
+                                          top: 0,
+                                          left: 0,
+                                          right: 0,
+                                          child: LinearProgressIndicator(
+                                            minHeight: 2.5,
+                                            backgroundColor: Colors.transparent,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                                .withValues(alpha: 0.65),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                         ),

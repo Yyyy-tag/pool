@@ -261,19 +261,19 @@ class _TimetableScreenState extends State<TimetableScreen>
                           compact: true,
                           accentColor: Theme.of(context).colorScheme.primary,
                           selectedIndex:
-                              prefs.cardStyle == TimetableCardStyle.vibrant
+                              prefs.cardStyle == TimetableCardStyle.pastel
                                   ? 0
                                   : 1,
                           items: const [
-                            LiquidSegmentItem(label: '饱满'),
                             LiquidSegmentItem(label: '柔光'),
+                            LiquidSegmentItem(label: '饱满'),
                           ],
                           onChanged: (idx) =>
                               widget.controller.updateUiPreferences(
                             prefs.copyWith(
                               cardStyle: idx == 0
-                                  ? TimetableCardStyle.vibrant
-                                  : TimetableCardStyle.pastel,
+                                  ? TimetableCardStyle.pastel
+                                  : TimetableCardStyle.vibrant,
                             ),
                           ),
                         ),
@@ -354,7 +354,11 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  void _showCourseDetail(CourseItem course, {required int week}) {
+  void _showCourseDetail(
+    CourseItem course, {
+    required int week,
+    required Color courseColor,
+  }) {
     ShuichiHaptics.tick();
     final hasRoom = course.room.trim().isNotEmpty;
     final pageCtrl = hasRoom ? InteractivePageController(initialPage: 0) : null;
@@ -365,6 +369,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       builder: (_) => _CourseDetailSheet(
         controller: widget.controller,
         course: course,
+        courseColor: courseColor,
         week: week,
         pageController: pageCtrl,
       ),
@@ -386,6 +391,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     final schedule = widget.controller.scheduleConfig;
     final primary = Theme.of(context).colorScheme.primary;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final courseColorMap = tt == null
+        ? const <String, Color>{}
+        : AppTheme.buildCourseColorMap(tt.courses.map((c) => c.name));
     _syncBackToWeekPill(!isCurrentWeek);
 
     // Exact 44px Clean White Header Bar (painted LAST in Stack so dragged
@@ -502,7 +510,7 @@ class _TimetableScreenState extends State<TimetableScreen>
               : (_agendaMode
                   ? ShuichiRefreshWrapper(
                       onRefresh: widget.controller.syncAllRealtime,
-                      child: _buildAgendaView(tt, schedule),
+                      child: _buildAgendaView(tt, schedule, courseColorMap),
                     )
                   : PageView.builder(
                       controller: _pageController,
@@ -521,9 +529,16 @@ class _TimetableScreenState extends State<TimetableScreen>
                           timetable: tt,
                           schedule: schedule,
                           prefs: prefs,
+                          courseColorMap: courseColorMap,
                           dateForDay: (day) => _dateFor(week, day),
-                          onCourseTap: (course) =>
-                              _showCourseDetail(course, week: week),
+                          onCourseTap: (course) => _showCourseDetail(
+                            course,
+                            week: week,
+                            courseColor: AppTheme.colorForCourse(
+                              course.name,
+                              colorMap: courseColorMap,
+                            ),
+                          ),
                           onRefresh: widget.controller.syncAllRealtime,
                         );
                       },
@@ -623,7 +638,11 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  Widget _buildAgendaView(TimetableData tt, ScheduleConfig schedule) {
+  Widget _buildAgendaView(
+    TimetableData tt,
+    ScheduleConfig schedule,
+    Map<String, Color> courseColorMap,
+  ) {
     final now = DateTime.now();
     final todayDay = now.weekday;
     final currentWeek = widget.controller.currentTeachingWeek;
@@ -660,12 +679,21 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           )
         else
-          ...todayCourses.map((c) => _AgendaCourseCard(
-                course: c,
-                schedule: schedule,
-                isPastel: isPastel,
-                onTap: () => _showCourseDetail(c, week: _selectedWeek),
-              )),
+          ...todayCourses.map((c) {
+            final cColor =
+                AppTheme.colorForCourse(c.name, colorMap: courseColorMap);
+            return _AgendaCourseCard(
+              course: c,
+              courseColor: cColor,
+              schedule: schedule,
+              isPastel: isPastel,
+              onTap: () => _showCourseDetail(
+                c,
+                week: _selectedWeek,
+                courseColor: cColor,
+              ),
+            );
+          }),
         const SizedBox(height: 20),
         _AgendaSectionHeader(
           title: '明日 · 周${_dayLabels[tomorrowDay - 1]}',
@@ -682,15 +710,21 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           )
         else
-          ...tomorrowCourses.map((c) => _AgendaCourseCard(
-                course: c,
-                schedule: schedule,
-                isPastel: isPastel,
-                onTap: () => _showCourseDetail(
-                  c,
-                  week: tomorrowWeek.clamp(1, _totalWeeks),
-                ),
-              )),
+          ...tomorrowCourses.map((c) {
+            final cColor =
+                AppTheme.colorForCourse(c.name, colorMap: courseColorMap);
+            return _AgendaCourseCard(
+              course: c,
+              courseColor: cColor,
+              schedule: schedule,
+              isPastel: isPastel,
+              onTap: () => _showCourseDetail(
+                c,
+                week: tomorrowWeek.clamp(1, _totalWeeks),
+                courseColor: cColor,
+              ),
+            );
+          }),
       ],
     );
   }
@@ -702,6 +736,7 @@ class _WeekGridPage extends StatelessWidget {
   final TimetableData timetable;
   final ScheduleConfig schedule;
   final UiPreferences prefs;
+  final Map<String, Color> courseColorMap;
   final DateTime Function(int dayOfWeek) dateForDay;
   final ValueChanged<CourseItem> onCourseTap;
   final Future<void> Function() onRefresh;
@@ -714,6 +749,7 @@ class _WeekGridPage extends StatelessWidget {
     required this.timetable,
     required this.schedule,
     required this.prefs,
+    required this.courseColorMap,
     required this.dateForDay,
     required this.onCourseTap,
     required this.onRefresh,
@@ -1010,7 +1046,10 @@ class _WeekGridPage extends StatelessWidget {
                             .where((c) => c.dayOfWeek <= dayCount)
                             .map((course) {
                           final inThisWeek = course.isInWeek(week);
-                          final baseColor = AppTheme.colorForCourse(course.name);
+                          final baseColor = AppTheme.colorForCourse(
+                            course.name,
+                            colorMap: courseColorMap,
+                          );
                           final startIdx = (course.startPeriod - 1)
                               .clamp(0, periods.length - 1);
                           final endIdx = (course.endPeriod - 1)
@@ -1321,12 +1360,14 @@ class _AgendaSectionHeader extends StatelessWidget {
 
 class _AgendaCourseCard extends StatelessWidget {
   final CourseItem course;
+  final Color courseColor;
   final ScheduleConfig schedule;
   final bool isPastel;
   final VoidCallback onTap;
 
   const _AgendaCourseCard({
     required this.course,
+    required this.courseColor,
     required this.schedule,
     required this.isPastel,
     required this.onTap,
@@ -1334,7 +1375,7 @@ class _AgendaCourseCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = AppTheme.colorForCourse(course.name);
+    final color = courseColor;
     final startSlot = schedule.periodAt(course.startPeriod);
     final endSlot = schedule.periodAt(course.endPeriod);
     final titleColor = isPastel
@@ -1482,12 +1523,14 @@ class _AgendaCourseCard extends StatelessWidget {
 class _CourseDetailSheet extends StatefulWidget {
   final AppController controller;
   final CourseItem course;
+  final Color courseColor;
   final int week;
   final InteractivePageController? pageController;
 
   const _CourseDetailSheet({
     required this.controller,
     required this.course,
+    required this.courseColor,
     required this.week,
     required this.pageController,
   });
@@ -1549,7 +1592,7 @@ class _CourseDetailSheetState extends State<_CourseDetailSheet> {
 
   Widget _buildCourseInfoPage(BuildContext context) {
     final course = widget.course;
-    final color = AppTheme.colorForCourse(course.name);
+    final color = widget.courseColor;
     final schedule = widget.controller.scheduleConfig;
     final startSlot = schedule.periodAt(course.startPeriod);
     final endSlot = schedule.periodAt(course.endPeriod);
@@ -1691,6 +1734,7 @@ class _CourseDetailSheetState extends State<_CourseDetailSheet> {
           initialWeek: widget.week,
           initialDayOfWeek: widget.course.dayOfWeek,
           highlightedCourse: widget.course,
+          highlightedCourseColor: widget.courseColor,
           resolveCourseRoom: true,
           padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
         ),

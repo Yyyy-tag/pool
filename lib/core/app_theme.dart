@@ -25,25 +25,75 @@ class AppTheme {
   static const Color bannerSecondClass = Color(0xFF5E35B1); // 二课 (靛紫)
 
   static const List<Color> courseColors = [
-    Color(0xFF1E88E5), // Ocean Blue
-    Color(0xFF00897B), // Deep Teal
-    Color(0xFF5E35B1), // Indigo Purple
-    Color(0xFFEF6C00), // Warm Amber
-    Color(0xFFD81B60), // Berry Rose
-    Color(0xFF2E7D32), // Forest Green
-    Color(0xFF00838F), // Cyan Slate
-    Color(0xFF6D4C41), // Earth Brown
-    Color(0xFF3949AB), // Royal Indigo
-    Color(0xFF9E9D24), // Deep Olive
+    Color(0xFF2563EB), // 1. Cobalt Blue (221°)
+    Color(0xFF0D9488), // 2. Deep Teal (175°)
+    Color(0xFFEA580C), // 3. Tangerine Orange (21°)
+    Color(0xFF7C3AED), // 4. Royal Violet (262°)
+    Color(0xFFE11D48), // 5. Berry Rose (347°)
+    Color(0xFF16A34A), // 6. Emerald Green (142°)
+    Color(0xFF0284C7), // 7. Cerulean Sky (200°)
+    Color(0xFFC026D3), // 8. Orchid Fuchsia (292°)
+    Color(0xFFD97706), // 9. Warm Amber (32°)
+    Color(0xFF0891B2), // 10. Lagoon Cyan (192°)
+    Color(0xFF4F46E5), // 11. Indigo Blue (243°)
+    Color(0xFFDB2777), // 12. Cherry Pink (333°)
+    Color(0xFF65A30D), // 13. Lime Moss (85°)
+    Color(0xFFDC2626), // 14. Coral Red (0°)
+    Color(0xFF059669), // 15. Jade Mint (160°)
+    Color(0xFF9333EA), // 16. Amethyst Purple (271°)
+    Color(0xFF8D5524), // 17. Warm Cocoa (28°)
+    Color(0xFF475569), // 18. Cool Slate
+    Color(0xFFB45309), // 19. Ochre Bronze (32° deep)
+    Color(0xFF9D174D), // 20. Plum Wine (335° deep)
   ];
 
-  static Color colorForCourse(String name) {
-    if (name.isEmpty) return courseColors.first;
-    var hash = 0;
+  static int _stableCourseHash(String name) {
+    // 32-bit FNV-1a hash for uniform dispersion across short Chinese course names
+    var hash = 0x811c9dc5;
     for (final code in name.codeUnits) {
-      hash = ((hash << 5) - hash) + code;
+      hash ^= code;
+      hash = (hash * 0x01000193) & 0x7fffffff;
     }
-    return courseColors[hash.abs() % courseColors.length];
+    return hash;
+  }
+
+  /// Assigns deterministic, collision-free colors across all unique courses in a
+  /// timetable so up to 20 distinct courses in one semester NEVER repeat colors,
+  /// while the same course always keeps the same color across every week/view.
+  static Map<String, Color> buildCourseColorMap(Iterable<String> names) {
+    final unique = <String>{};
+    for (final raw in names) {
+      final n = raw.trim();
+      if (n.isNotEmpty) unique.add(n);
+    }
+    final sorted = unique.toList()..sort();
+    final usedIndices = <int>{};
+    final result = <String, Color>{};
+    final len = courseColors.length;
+
+    for (final name in sorted) {
+      var idx = _stableCourseHash(name) % len;
+      if (usedIndices.length < len) {
+        // Step 7 is coprime to 20, spreading any hash collision far apart in hue
+        while (usedIndices.contains(idx)) {
+          idx = (idx + 7) % len;
+        }
+        usedIndices.add(idx);
+      }
+      result[name] = courseColors[idx];
+    }
+    return result;
+  }
+
+  static Color colorForCourse(
+    String name, {
+    Map<String, Color>? colorMap,
+  }) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return courseColors.first;
+    final mapped = colorMap?[trimmed];
+    if (mapped != null) return mapped;
+    return courseColors[_stableCourseHash(trimmed) % courseColors.length];
   }
 
   static ThemeData light() {

@@ -1394,6 +1394,61 @@ void main() {
     expect(find.text('此刻空闲'), findsOneWidget);
     expect(find.text('定位教室'), findsNothing);
   });
+
+  testWidgets(
+      'EmptyRoomScreen preserves scroll offset across period-slot toggles and refresh',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 680);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController();
+    addTearDown(controller.dispose);
+    await controller.enterDemoMode();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: AnimatedBuilder(
+            animation: controller,
+            builder: (_, _) => EmptyRoomScreen(
+              controller: controller,
+              clock: () => DateTime(2026, 9, 14, 12, 30), // noon -> 5th period
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Expand multiple wings so the list is tall and scrollable
+    await tester.tap(find.text('A栋').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('B栋').first);
+    await tester.pumpAndSettle();
+
+    final listFinder = find.byKey(const ValueKey('rooms_list'));
+    expect(listFinder, findsOneWidget);
+
+    // Scroll down significantly
+    await tester.drag(listFinder, const Offset(0, -260));
+    await tester.pumpAndSettle();
+    final beforeOffset =
+        tester.widget<ListView>(listFinder).controller!.offset;
+    expect(beforeOffset, greaterThan(100));
+
+    // Toggle another period block (1-2) on the left rail -> scroll offset must NOT jump back to 0!
+    final rail = find.byKey(const ValueKey('empty_room_period_rail'));
+    await tester.tap(find.descendant(of: rail, matching: find.text('1')).first);
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pumpAndSettle();
+    final afterSwitchOffset =
+        tester.widget<ListView>(listFinder).controller!.offset;
+    expect(afterSwitchOffset, greaterThan(80));
+  });
 }
 
 class _MockDownloadUpdateService extends AppUpdateService {

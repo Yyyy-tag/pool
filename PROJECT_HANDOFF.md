@@ -2,11 +2,11 @@
 
 > 面向 **河北水利电力学院 (HBWE)** 的一体化极简校园 App（Flutter Android + iOS）。
 >
-> - **当前版本**：`v2.1.25+32`（2026-12-16）
+> - **当前版本**：`v2.1.26+33`（2026-12-17）
 > - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`（**协作约定**：每次修改先本地验证与构建，经用户明确确认后再推送 GitHub 与发版）
 > - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、用户总量展示与设备明细清理、近半年日活热力图、可视化全局设置与一键镜像检测）
 > - **工程目录**：`D:\Gemini workplace\hbwe_jwxt`
-> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.25.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM + Impeller GLSL 液态玻璃着色器 + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
+> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.26.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM + Impeller GLSL 液态玻璃着色器 + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
 > - **设计原图**：`D:\Gemini workplace\hbwe_jwxt\design_assets\`
 > - **彩蛋源素材**：`D:\Gemini workplace\oiia_cat_loop\oiia_cat_loop_transparent.webm`（当前启用原版正常实现：`assets/easter_egg/oiia_loop.ogg` + `MediaPlayer` + 84 帧 `Ticker`；无限旋转版音频归档于 `D:\Gemini workplace\oiia_cat_loop\oiia_spin_loop.wav`）
 
@@ -24,8 +24,8 @@
     3. `LiquidGlassSurface` 已将 `BackdropFilterLayer` 解耦至 `Stack` 底层独立叶子节点（非嵌套），并自动监听 `ModalRoute.of(context)?.animation` 与全部祖先 `ScrollableState.position`（解决弹窗内分段条/开关、路由滑动与嵌套滚动容器坐标偏移）。
   - **组件分工**：底部悬浮底栏外框采用统一柔滑硬件磨砂玻璃（`useShader: false`，零重影零边缘扭曲），按压/拖曳浮层水滴与分段选择（`饱满|柔光`、`成绩|考试`、`作息|校历`、`待考|已考`）、`LiquidToggle`、下拉刷新/同步/Toast 立体果冻胶囊（`LiquidJellyPill`）、弹窗/对话框保持真实 GLSL 液态折射；周次滑动条 `LiquidSlider` 使用晶透水滴模式（`useShader: false`）；各主页 `44px` 顶栏在 `Stack` 顶层后绘制，确保「此刻空闲」「回本周」「水池标」拖曳时浮于星期栏上方。
   - **翻页动画实时可交互**：`InteractivePageController` + `InteractivePageScrollPhysics`（`lib/ui/widgets/interactive_page_view.dart`）解除 Flutter `PageView` 惯性/过渡动画期间的 `IgnorePointer` 锁死，并采用高阻尼利落回弹曲线，翻页动画未结束时按钮即可即时点按不吞触控。
-  - **课表右下角液态玻璃「回本周」与双页课程/教室详情**：非本周时在课表右下角悬浮真 GLSL 液态玻璃「回本周」胶囊（`Positioned` 平移 + `repaint` 绑定零偏移）；点击课程弹出双页滑动液态玻璃详情（第 1 页「课程详情」展示节次与课程信息，左滑第 2 页「教室详情」无缝展示 `RoomDetailContent` 完整场地课表并高亮本节课与所在节数，支持顶部 `课程详情 | 教室详情` 分段条联动）。
-  - **空教室时段阴影、「定位教室」与精简星期栏**：加深左侧节段按钮立体阴影；当前时段有课或下课后 10 分钟内，顶栏「此刻空闲」自动变为紫色「定位教室」，一键定位上课教室并打开当天场地课表详情；场地课表标题栏明确显示当天星期，下方切换栏精简为 `一 二 三 四 五 六 日`。
+  - **课表右下角液态玻璃「回本周」、默认柔光 20 色无冲突配色与双页课程/教室详情**：默认启用「柔光」卡片风格（`UiPreferences.cardStyle = TimetableCardStyle.pastel`，含旧版本一次迁移），内置 20 色高区分度色板 + 互质步长无冲突分配（`AppTheme.buildCourseColorMap`）确保 20 门以内课程零重复配色；非本周时在课表右下角悬浮真 GLSL 液态玻璃「回本周」胶囊（`Positioned` 平移 + `repaint` 绑定零偏移）；点击课程弹出双页滑动液态玻璃详情（第 1 页「课程详情」展示节次与课程信息，左滑第 2 页「教室详情」无缝展示 `RoomDetailContent` 完整场地课表并仅在对应节段行高亮本节课与节数，支持顶部 `课程详情 | 教室详情` 分段条联动及列表顶部下拉退出）。
+  - **空教室时段阴影、「定位教室」、切换保位滚动与精简星期栏**：加深左侧节段按钮立体阴影；切换时段或刷新时保持列表挂载与滚动位置记忆，不回顶；当前时段有课或下课后 10 分钟内，顶栏「此刻空闲」自动变为紫色「定位教室」，一键定位上课教室并打开当天场地课表详情；场地课表标题栏明确显示当天星期，下方切换栏精简为 `一 二 三 四 五 六 日`。
   - **中青二课证明材料上传与学分规则**：通过 `MainActivity.kt` 原生 SAF 文件选择器桥接 `AndroidWebViewController.setOnShowFileSelector`，完整修复中青二课及所有内置网页 `<input type="file">` 上传证明材料；学分进度严格执行「必修每项需修满 1 分、选修总计修够 1 分」。
   - **精简更新日志与免手动同步**：`.github/scripts/generate_release_notes.dart` 仅输出简洁单行主要更新；Cloudflare Worker 自动比对 GitHub 最新 Release 并在 API 限流时回退 Atom/页面解析同步更新日志；应用内更新界面隐藏镜像/线路字样，后台仍静默优先高速通道并自动回退。
   - **导航栏、成绩页与考试页极简收敛**：导航栏设置合并为实时可交互底栏预览 + 单列表 `LiquidToggle`（单次震动、切换不让整行变暗）+ 拖拽排序；成绩页移除四六级卡片/筛选项与「搜索课程」输入框（四六级成绩 UI 完整归档保留至 `lib/ui/screens/cet_grades_backup.dart`，连同 `cet_webview_screen.dart` / `cet_parser.dart` / `models/cet.dart` 备用，待后续打磨后重新启用）；考试页移除学期选择器，保留通栏 `待考 | 已考` 液态玻璃分段条。
@@ -148,7 +148,7 @@ flutter --suppress-analytics --no-version-check build apk --release --target-pla
 ```
 
 - `android/gradle.properties` 已配置 `kotlin.incremental=false`，避免 C/D 跨盘符增量缓存报错。
-- 截至 `v2.1.25+32`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **45 / 45 全部通过**。
+- 截至 `v2.1.26+33`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **47 / 47 全部通过**。
 
 ## 5. 云端扩展与后续运维
 - **Cloudflare Worker + D1 SQLite 云服务（`worker/` + `docs/CLOUDFLARE_D1_GUIDE.md`）**：已完整实现 D1 建表迁移（`installs` / `daily_active` / `feedbacks` / `releases` / `announcements` / `remote_config` / `rate_limits`）、边缘缓存更新检查、匿名日活统计、免账号应用内反馈（可选自动转发 GitHub Issue）及 GitHub Actions 自动部署工作流（`.github/workflows/deploy-worker.yml`）。配置 Cloudflare `D1 database_id`、Secrets 与自定义域名，并在构建或 GitHub Variables 中注入 `SHUICHI_API_BASE` 即可启用完整云端能力。

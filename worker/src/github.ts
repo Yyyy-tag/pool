@@ -49,7 +49,7 @@ async function readBoundedText(res: Response, maxBytes: number): Promise<string>
     merged.set(c, offset);
     offset += c.byteLength;
   }
-  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+  return new TextDecoder().decode(merged);
 }
 
 function decodeHtmlEntities(s: string): string {

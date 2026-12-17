@@ -521,7 +521,7 @@ class UiPreferences {
     this.showPeriodTimes = true,
     this.showNonCurrentWeek = false,
     this.timetableAgendaMode = false,
-    this.cardStyle = TimetableCardStyle.vibrant,
+    this.cardStyle = TimetableCardStyle.pastel,
     this.avatarId = ShuichiAvatars.defaultId,
   });
 
@@ -593,6 +593,7 @@ class UiPreferences {
         'showNonCurrentWeek': showNonCurrentWeek,
         'timetableAgendaMode': timetableAgendaMode,
         'cardStyle': cardStyle.name,
+        'cardStyleSchema': 2,
         'avatarId': avatarId,
       });
 
@@ -613,10 +614,13 @@ class UiPreferences {
         : _sanitizeCustomizableOrder(order);
     final def =
         AppTabId.tryFromKey((map['defaultTab'] ?? 'timetable').toString());
-    final style = TimetableCardStyle.values.firstWhere(
-      (e) => e.name == map['cardStyle'],
-      orElse: () => TimetableCardStyle.vibrant,
-    );
+    final schema = (map['cardStyleSchema'] as num?)?.toInt() ?? 1;
+    final style = schema >= 2
+        ? TimetableCardStyle.values.firstWhere(
+            (e) => e.name == map['cardStyle'],
+            orElse: () => TimetableCardStyle.pastel,
+          )
+        : TimetableCardStyle.pastel;
     return UiPreferences(
       defaultTab:
           (def != null && sanitizedTabs.contains(def)) ? def : sanitizedTabs.first,
