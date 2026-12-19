@@ -178,6 +178,41 @@ class JwxtParser {
     );
   }
 
+  /// Case-insensitive field lookup across Zhengfang JSON objects (`xsxx`,
+  /// grade rows, exam rows) where deployments vary between `BJMC`/`bjmc`/`xzb`.
+  static String _pickField(Map<String, dynamic> map, List<String> candidates) {
+    if (map.isEmpty) return '';
+    Map<String, dynamic>? lowerMap;
+    for (final key in candidates) {
+      final direct = map[key];
+      if (direct != null) {
+        final s = direct.toString().trim();
+        if (s.isNotEmpty) return s;
+      }
+      final upper = map[key.toUpperCase()];
+      if (upper != null) {
+        final s = upper.toString().trim();
+        if (s.isNotEmpty) return s;
+      }
+      final lower = map[key.toLowerCase()];
+      if (lower != null) {
+        final s = lower.toString().trim();
+        if (s.isNotEmpty) return s;
+      }
+    }
+    lowerMap = {
+      for (final e in map.entries) e.key.toLowerCase(): e.value,
+    };
+    for (final key in candidates) {
+      final v = lowerMap[key.toLowerCase()];
+      if (v != null) {
+        final s = v.toString().trim();
+        if (s.isNotEmpty) return s;
+      }
+    }
+    return '';
+  }
+
   /// Parses Zhengfang timetable JSON (`/kbcx/xskbcx_cxXsgrkb.html`).
   static TimetableData parseTimetableJson(
     Map<String, dynamic> json, {
@@ -224,40 +259,18 @@ class JwxtParser {
     return TimetableData(
       xnm: xnm,
       xqm: xqm,
-      studentId: (xsxx['XH'] ?? xsxx['xh'] ?? xsxx['XH_ID'] ?? xsxx['xh_id'] ?? '')
-          .toString()
-          .trim(),
-      studentName: (xsxx['XM'] ?? xsxx['xm'] ?? '').toString().trim(),
-      className: (xsxx['BJMC'] ?? xsxx['bjmc'] ?? xsxx['BJ'] ?? xsxx['bj'] ?? '')
-          .toString()
-          .trim(),
-      college: (xsxx['JGMC'] ??
-              xsxx['jgmc'] ??
-              xsxx['XYMC'] ??
-              xsxx['xymc'] ??
-              xsxx['BMMC'] ??
-              xsxx['bmmc'] ??
-              xsxx['YXMC'] ??
-              xsxx['yxmc'] ??
-              '')
-          .toString()
-          .trim(),
-      major: (xsxx['ZYMC'] ??
-              xsxx['zymc'] ??
-              xsxx['ZYFXMC'] ??
-              xsxx['zyfxmc'] ??
-              '')
-          .toString()
-          .trim(),
-      gradeYear: (xsxx['NJDM_ID'] ??
-              xsxx['njdm_id'] ??
-              xsxx['NJMC'] ??
-              xsxx['njmc'] ??
-              xsxx['NJ'] ??
-              xsxx['nj'] ??
-              '')
-          .toString()
-          .trim(),
+      studentId: _pickField(xsxx, const ['XH', 'XH_ID', 'XSXH']),
+      studentName: _pickField(xsxx, const ['XM', 'XSXM']),
+      className: _pickField(xsxx, const ['BJMC', 'BJ', 'XZBMC', 'XZB', 'BJM']),
+      college: _pickField(
+        xsxx,
+        const ['JGMC', 'XYMC', 'BMMC', 'YXMC', 'XY', 'KKXY'],
+      ),
+      major: _pickField(xsxx, const ['ZYMC', 'ZYFXMC', 'ZYM', 'ZY']),
+      gradeYear: _pickField(
+        xsxx,
+        const ['NJDM_ID', 'NJMC', 'NJ', 'RXNJ', 'DQSZJ'],
+      ),
       courses: courses,
       syncedAt: DateTime.now(),
     );
@@ -391,10 +404,10 @@ class JwxtParser {
   }
 
   /// Extracts student cohort metadata (`college`, `major`, `className`, `gradeYear`)
-  /// embedded on Zhengfang grade rows as a zero-extra-request fallback when
-  /// timetable `xsxx` omits fields such as `ZYMC` or `JGMC`.
+  /// embedded on Zhengfang list rows (grades or exams) as a zero-extra-request
+  /// fallback when timetable `xsxx` omits fields such as `ZYMC` or `JGMC`.
   static ({String college, String major, String className, String gradeYear})
-      extractProfileMetaFromGradesJson(Map<String, dynamic> json) {
+      extractProfileMetaFromRows(Map<String, dynamic> json) {
     final items = (json['items'] as List?) ?? const <dynamic>[];
     String college = '';
     String major = '';
@@ -404,17 +417,16 @@ class JwxtParser {
       if (raw is! Map) continue;
       final m = Map<String, dynamic>.from(raw);
       if (college.isEmpty) {
-        college = (m['jgmc'] ?? m['xymc'] ?? m['yxmc'] ?? '').toString().trim();
+        college = _pickField(m, const ['jgmc', 'xymc', 'yxmc', 'bmmc']);
       }
       if (major.isEmpty) {
-        major = (m['zymc'] ?? m['zyfxmc'] ?? '').toString().trim();
+        major = _pickField(m, const ['zymc', 'zyfxmc', 'zym']);
       }
       if (className.isEmpty) {
-        className = (m['bj'] ?? m['bjmc'] ?? '').toString().trim();
+        className = _pickField(m, const ['bj', 'bjmc', 'xzbmc', 'xzb', 'bjm']);
       }
       if (gradeYear.isEmpty) {
-        gradeYear =
-            (m['njdm_id'] ?? m['njmc'] ?? m['nj'] ?? '').toString().trim();
+        gradeYear = _pickField(m, const ['njdm_id', 'njmc', 'nj', 'rxnj']);
       }
       if (college.isNotEmpty &&
           major.isNotEmpty &&
@@ -430,6 +442,16 @@ class JwxtParser {
       gradeYear: gradeYear,
     );
   }
+
+  /// Backward-compatible alias for grades row cohort extraction.
+  static ({String college, String major, String className, String gradeYear})
+      extractProfileMetaFromGradesJson(Map<String, dynamic> json) =>
+          extractProfileMetaFromRows(json);
+
+  /// Extracts student cohort metadata embedded on Zhengfang exam rows.
+  static ({String college, String major, String className, String gradeYear})
+      extractProfileMetaFromExamsJson(Map<String, dynamic> json) =>
+          extractProfileMetaFromRows(json);
 
   /// Parses Zhengfang exam schedule JSON (`/kwgl/kscx_cxXsksxxIndex.html`).
   static List<ExamItem> parseExamsJson(Map<String, dynamic> json) {

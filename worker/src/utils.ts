@@ -64,7 +64,7 @@ export function isValidVersion(v: string): boolean {
 export function normalizePlatform(raw: unknown): 'android' | 'ios' | 'other' {
   const s = clampString(raw, 16).toLowerCase();
   if (s === 'android') return 'android';
-  if (s === 'ios') return 'ios';
+  if (s === 'ios' || s === 'iphone' || s === 'ipad' || s === 'apple') return 'ios';
   return 'other';
 }
 
@@ -85,10 +85,29 @@ export function inferGradeYearFromClass(className: string): string {
     const y4 = Number.parseInt(m4[1], 10);
     if (y4 >= 2015 && y4 <= 2040) return `${y4}级`;
   }
+  // Leading 2-digit year e.g. "24级土木1班", "24软件工程1班", "23水工2班"
+  const mLead = className.match(/^\s*([1-3]\d)(?:级|[\u4e00-\u9fa5])/);
+  if (mLead) {
+    const yLead = 2000 + Number.parseInt(mLead[1], 10);
+    if (yLead >= 2015 && yLead <= 2040) return `${yLead}级`;
+  }
+  // 2-digit year + 2-digit class no e.g. "水工2402班", "土木2301"
   const m2 = className.match(/(?:^|[^\d])([1-3]\d)\d{2}(?:[^\d]|$)/);
   if (m2) {
     const y2 = 2000 + Number.parseInt(m2[1], 10);
     if (y2 >= 2015 && y2 <= 2040) return `${y2}级`;
+  }
+  // 2-digit year + separator + class no e.g. "计算机24-1班", "软工24(1)", "土木24_2"
+  const mSep = className.match(/(?:^|[^\d])([1-3]\d)[-_.(（]\d{1,2}[)）]?班?/);
+  if (mSep) {
+    const ySep = 2000 + Number.parseInt(mSep[1], 10);
+    if (ySep >= 2015 && ySep <= 2040) return `${ySep}级`;
+  }
+  // 2-digit year + 1-digit class no after Chinese name e.g. "水工241班", "软件232"
+  const m3 = className.match(/[\u4e00-\u9fa5]([2-3]\d)[1-9]班?$/);
+  if (m3) {
+    const y3 = 2000 + Number.parseInt(m3[1], 10);
+    if (y3 >= 2020 && y3 <= 2040) return `${y3}级`;
   }
   return '';
 }

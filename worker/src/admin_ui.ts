@@ -769,7 +769,7 @@ export function renderAdminHtml(repo: string): string {
           (r.grade_year ? ' <span class="pill pill-blue">' + esc(r.grade_year) + '</span>' : '') +
           (r.major ? ' <span class="pill pill-ok">' + esc(r.major) + '</span>' : '') +
           (r.class_name ? ' <span class="pill pill-gray">' + esc(r.class_name) + '</span>' : '');
-        const platLabel = r.platform === 'ios' ? 'iOS' : (r.platform === 'android' ? 'Android' : (r.platform || 'other'));
+        const platLabel = r.platform === 'ios' ? 'iOS (苹果)' : (r.platform === 'android' ? 'Android' : (r.platform || '其他'));
         return '<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
           '<div><code>' + esc(shortId) + '</code> <span class="pill pill-blue">v' + esc(r.last_version) + '</span> <span class="pill pill-gray">' + esc(platLabel) + '</span>' + cohortTags +
           '<div class="muted" style="margin-top:3px">首次 v' + esc(r.first_version) + ' · 最近活跃 ' + esc(lastSeen) + ' UTC · 上报 ' + esc(r.total_pings) + ' 次</div></div>' +
@@ -1056,7 +1056,7 @@ export function renderAdminHtml(repo: string): string {
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
             '<div>' +
               '<span class="pill pill-blue">#' + esc(f.id) + ' ' + esc(catMap[f.category] || f.category) + '</span>' +
-              '<span class="muted">v' + esc(f.app_version || '?') + '+' + esc(f.build_number || 0) + ' · ' + esc(f.platform) + ' · ' + esc((f.created_at || '').slice(0,19).replace('T',' ')) + '</span>' +
+              '<span class="muted">v' + esc(f.app_version || '?') + '+' + esc(f.build_number || 0) + ' · ' + esc(f.platform === 'ios' ? 'iOS (苹果)' : (f.platform === 'android' ? 'Android' : (f.platform || '其他'))) + ' · ' + esc((f.created_at || '').slice(0,19).replace('T',' ')) + '</span>' +
             '</div>' +
             '<div style="display:flex;gap:6px">' +
               (f.status !== 'resolved' ? '<button class="btn-ok btn-sm" onclick="patchFb(' + f.id + ',\\'resolved\\')">已解决</button>' : '') +

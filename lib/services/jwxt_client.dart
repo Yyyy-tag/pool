@@ -183,6 +183,11 @@ class JwxtClient {
   ({String college, String major, String className, String gradeYear})?
       get lastGradesProfileMeta => _lastGradesProfileMeta;
 
+  ({String college, String major, String className, String gradeYear})?
+      _lastExamsProfileMeta;
+  ({String college, String major, String className, String gradeYear})?
+      get lastExamsProfileMeta => _lastExamsProfileMeta;
+
   /// Session-scoped discovery cache for Zhengfang Tier-1 venue timetable APIs so
   /// classroom detail loads never waste 3–4 sequential 404 roundtrips per tap.
   String? _verifiedVenueSchedulePath;
@@ -927,7 +932,19 @@ class JwxtClient {
           final body = res.data ?? '';
           final map = _decodeJsonMap(body);
           final data = JwxtParser.parseTimetableJson(map, xnm: xnm, xqm: xqm);
-          _log('TIMETABLE', '课表同步完成: 共 ${data.courses.length} 门时段');
+          final xsxxMap = map['xsxx'] is Map ? map['xsxx'] as Map : null;
+          final cohortFlags = [
+            if (data.gradeYear.isNotEmpty) 'grade',
+            if (data.major.isNotEmpty) 'major',
+            if (data.className.isNotEmpty) 'class',
+          ].join(',');
+          final keysHint = data.className.isEmpty && xsxxMap != null
+              ? ' xsxxKeys=${xsxxMap.keys.take(12).join(",")}'
+              : '';
+          _log(
+            'TIMETABLE',
+            '课表同步完成: 共 ${data.courses.length} 门时段 (cohort=${cohortFlags.isEmpty ? "none" : cohortFlags}$keysHint)',
+          );
           return data;
         } on SessionExpiredException {
           rethrow;
@@ -1495,6 +1512,13 @@ class JwxtClient {
       _checkResponseAuth(res);
       final body = res.data ?? '';
       final map = _decodeJsonMap(body);
+      final meta = JwxtParser.extractProfileMetaFromExamsJson(map);
+      if (meta.college.isNotEmpty ||
+          meta.major.isNotEmpty ||
+          meta.className.isNotEmpty ||
+          meta.gradeYear.isNotEmpty) {
+        _lastExamsProfileMeta = meta;
+      }
       final exams = JwxtParser.parseExamsJson(map);
       _log('EXAMS', '考试信息同步完成: 共 ${exams.length} 场');
       return exams;

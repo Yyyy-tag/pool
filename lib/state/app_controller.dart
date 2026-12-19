@@ -491,9 +491,11 @@ class AppController extends ChangeNotifier {
   static String _inferMajorFallbackFromClass(String rawClassName) {
     final s = rawClassName.trim();
     if (s.isEmpty) return '';
-    // e.g. "土木工程2401班" -> "土木工程", "水利水电23-2" -> "水利水电"
+    // Handles both suffix-year ("土木工程2401班", "计算机24-1班", "水工241班")
+    // and prefix-year ("24级软件工程1班", "2024软件工程2班", "24软工1班").
     final stripped = s
-        .replaceFirst(RegExp(r'(?:20)?\d{2,4}(?:[-_.]?\d{1,3})?班?$'), '')
+        .replaceFirst(RegExp(r'^(?:20)?[1-3]\d级?[-_\s·]*'), '')
+        .replaceFirst(RegExp(r'(?:20)?\d{1,4}(?:[-_.(（]?\d{1,3}[)）]?)?班?$'), '')
         .replaceFirst(RegExp(r'[-_\s·]+$'), '')
         .trim();
     if (stripped.length >= 2 && RegExp(r'[\u4e00-\u9fa5]').hasMatch(stripped)) {
@@ -931,9 +933,38 @@ class AppController extends ChangeNotifier {
         gradeYear: pick(data.gradeYear, _profile?.gradeYear),
       );
       await cache.saveProfile(_profile!);
-      unawaited(_sendHubPingWithDemographics());
     }
     await cache.saveTimetable(data);
+    unawaited(_sendHubPingWithDemographics());
+  }
+
+  Future<void> _mergeProfileCohortMeta(
+    ({String college, String major, String className, String gradeYear})? meta,
+  ) async {
+    if (meta == null || _profile == null) return;
+    final p = _profile!;
+    final nextCollege =
+        p.college.trim().isNotEmpty ? p.college : meta.college;
+    final nextMajor = p.major.trim().isNotEmpty ? p.major : meta.major;
+    final nextClass =
+        p.className.trim().isNotEmpty ? p.className : meta.className;
+    final nextGrade =
+        p.gradeYear.trim().isNotEmpty ? p.gradeYear : meta.gradeYear;
+    if (nextCollege != p.college ||
+        nextMajor != p.major ||
+        nextClass != p.className ||
+        nextGrade != p.gradeYear) {
+      _profile = StudentProfile(
+        studentId: p.studentId,
+        name: p.name,
+        college: nextCollege,
+        major: nextMajor,
+        className: nextClass,
+        gradeYear: nextGrade,
+      );
+      await cache.saveProfile(_profile!);
+      unawaited(_sendHubPingWithDemographics());
+    }
   }
 
   Future<void> _syncExamsInternal(
@@ -947,6 +978,7 @@ class AppController extends ChangeNotifier {
     );
     _exams = list;
     await cache.saveExams(term.xnm, term.xqm, list);
+    await _mergeProfileCohortMeta(client.lastExamsProfileMeta);
   }
 
   Future<void> _syncGradesInternal(
@@ -960,32 +992,7 @@ class AppController extends ChangeNotifier {
     );
     _grades = list;
     await cache.saveGrades(term.xnm, term.xqm, list);
-    final meta = client.lastGradesProfileMeta;
-    if (meta != null && _profile != null) {
-      final p = _profile!;
-      final nextCollege =
-          p.college.trim().isNotEmpty ? p.college : meta.college;
-      final nextMajor = p.major.trim().isNotEmpty ? p.major : meta.major;
-      final nextClass =
-          p.className.trim().isNotEmpty ? p.className : meta.className;
-      final nextGrade =
-          p.gradeYear.trim().isNotEmpty ? p.gradeYear : meta.gradeYear;
-      if (nextCollege != p.college ||
-          nextMajor != p.major ||
-          nextClass != p.className ||
-          nextGrade != p.gradeYear) {
-        _profile = StudentProfile(
-          studentId: p.studentId,
-          name: p.name,
-          college: nextCollege,
-          major: nextMajor,
-          className: nextClass,
-          gradeYear: nextGrade,
-        );
-        await cache.saveProfile(_profile!);
-        unawaited(_sendHubPingWithDemographics());
-      }
-    }
+    await _mergeProfileCohortMeta(client.lastGradesProfileMeta);
   }
 
   Future<void> _syncRoomFiltersInternal({bool allowAutoRelogin = true}) async {

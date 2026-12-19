@@ -2163,6 +2163,55 @@ void main() {
       );
       expect(sentPayloads.length, 3);
     });
+
+    test(
+        'inferEnrollmentYear and case-insensitive exam/timetable cohort extraction handle all HBWE class formats',
+        () {
+      expect(JwxtConstants.inferEnrollmentYear(className: '水工2402班'), 2024);
+      expect(JwxtConstants.inferEnrollmentYear(className: '计算机24-1班'), 2024);
+      expect(JwxtConstants.inferEnrollmentYear(className: '24级土木1班'), 2024);
+      expect(JwxtConstants.inferEnrollmentYear(className: '23软件工程2班'), 2023);
+      expect(JwxtConstants.inferEnrollmentYear(className: '水工241班'), 2024);
+      expect(JwxtConstants.inferEnrollmentYear(className: '2025级电气1班'), 2025);
+
+      final ttAlt = JwxtParser.parseTimetableJson(
+        {
+          'xsxx': {
+            'xh_id': '2023051234',
+            'xsxm': '李同学',
+            'xzb': '23计算机1班',
+            'xymc': '计算机系',
+            'zyfxmc': '计算机科学与技术',
+            'rxnj': '2023',
+          },
+          'kbList': const [],
+        },
+        xnm: '2026',
+        xqm: '3',
+      );
+      expect(ttAlt.studentId, '2023051234');
+      expect(ttAlt.studentName, '李同学');
+      expect(ttAlt.className, '23计算机1班');
+      expect(ttAlt.college, '计算机系');
+      expect(ttAlt.major, '计算机科学与技术');
+      expect(ttAlt.gradeYear, '2023');
+
+      final examMeta = JwxtParser.extractProfileMetaFromExamsJson({
+        'items': [
+          {
+            'kcmc': '工程力学',
+            'XYMC': '土木工程系',
+            'ZYMC': '土木工程',
+            'BJMC': '土木24-2班',
+            'NJMC': '2024级',
+          },
+        ],
+      });
+      expect(examMeta.college, '土木工程系');
+      expect(examMeta.major, '土木工程');
+      expect(examMeta.className, '土木24-2班');
+      expect(examMeta.gradeYear, '2024级');
+    });
   });
 }
 

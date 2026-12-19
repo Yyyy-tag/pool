@@ -427,7 +427,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
               COUNT(*) AS count
          FROM installs
         GROUP BY CASE WHEN grade_year = '' THEN '未上报' ELSE grade_year END
-        ORDER BY CASE WHEN grade_year = '' THEN 1 ELSE 0 END ASC, grade_year DESC`,
+        ORDER BY CASE WHEN grade_year = '未上报' THEN 1 ELSE 0 END ASC, grade_year DESC`,
     ).all<{ grade_year: string; count: number }>(),
     env.DB.prepare(
       `SELECT major, MAX(college) AS college, COUNT(*) AS count

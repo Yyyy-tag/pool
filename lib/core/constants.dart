@@ -1,7 +1,7 @@
 class JwxtConstants {
   static const String appName = '水池';
-  static const String appVersion = '2.1.27';
-  static const int appBuildNumber = 35;
+  static const String appVersion = '2.1.28';
+  static const int appBuildNumber = 36;
   static const String schoolName = '河北水利电力学院';
   static const String defaultBaseUrl = 'https://jwxt.hbwe.edu.cn/jwglxt';
   static const String schoolCalendarUrl = 'https://jiaowu.hbwe.edu.cn/xl.htm';
@@ -118,13 +118,34 @@ class JwxtConstants {
     }
 
     if (className != null && className.trim().isNotEmpty) {
-      final m4 = RegExp(r'(20\d{2})').firstMatch(className);
+      final cls = className.trim();
+      final m4 = RegExp(r'(20[1-3]\d)').firstMatch(cls);
       final y4 = parseValidYear(int.tryParse(m4?.group(1) ?? ''));
       if (y4 != null) return y4;
-      final m2 = RegExp(r'(?:^|[^\d])([1-3]\d)\d{2}(?:[^\d]|$)').firstMatch(className);
+      // Leading 2-digit year e.g. "24级土木1班", "24软件工程1班"
+      final mLead = RegExp(r'^\s*([1-3]\d)(?:级|[\u4e00-\u9fa5])').firstMatch(cls);
+      if (mLead != null) {
+        final yLead = parseValidYear(2000 + (int.tryParse(mLead.group(1)!) ?? 0));
+        if (yLead != null) return yLead;
+      }
+      // 2-digit year + 2-digit class no e.g. "水工2402班", "土木2301"
+      final m2 = RegExp(r'(?:^|[^\d])([1-3]\d)\d{2}(?:[^\d]|$)').firstMatch(cls);
       if (m2 != null) {
         final y2 = parseValidYear(2000 + (int.tryParse(m2.group(1)!) ?? 0));
         if (y2 != null) return y2;
+      }
+      // 2-digit year + separator + class no e.g. "计算机24-1班", "软工24(1)"
+      final mSep =
+          RegExp(r'(?:^|[^\d])([1-3]\d)[-_.(（]\d{1,2}[)）]?班?').firstMatch(cls);
+      if (mSep != null) {
+        final ySep = parseValidYear(2000 + (int.tryParse(mSep.group(1)!) ?? 0));
+        if (ySep != null) return ySep;
+      }
+      // 2-digit year + 1-digit class no after Chinese name e.g. "水工241班"
+      final m3 = RegExp(r'[\u4e00-\u9fa5]([2-3]\d)[1-9]班?$').firstMatch(cls);
+      if (m3 != null) {
+        final y3 = parseValidYear(2000 + (int.tryParse(m3.group(1)!) ?? 0));
+        if (y3 != null) return y3;
       }
     }
 

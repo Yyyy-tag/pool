@@ -2,11 +2,11 @@
 
 > 面向 **河北水利电力学院 (HBWE)** 的一体化极简校园 App（Flutter Android + iOS）。
 >
-> - **当前版本**：`v2.1.27+35`（2026-12-19）
+> - **当前版本**：`v2.1.28+36`（2026-12-19）
 > - **GitHub 开源仓库**：`https://github.com/Yyyy-tag/pool`（**协作约定**：每次修改先本地验证与构建，经用户明确确认后再推送 GitHub 与发版）
 > - **云端服务 & 后台看板**：`https://hbwepool.kdns.fr`（后台看板 `https://hbwepool.kdns.fr/admin`，支持自设管理密码、用户总量展示与设备明细清理、用户年级分布与各专业/班级使用人数统计、近半年日活热力图、可视化全局设置与一键镜像检测）
 > - **工程目录**：`D:\Gemini workplace\hbwe_jwxt`
-> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.27.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM + Impeller GLSL 液态玻璃着色器 + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
+> - **最新安装包**：`D:\Gemini workplace\hbwe_jwxt\releases\shuichi-v2.1.28.apk`（`arm64-v8a` 直映模式 `extractNativeLibs=false` 最小手机实占空间 + 原生 Android Keystore AES-256-GCM + Impeller GLSL 液态玻璃着色器 + R8 压缩与符号剥离 + 竖屏锁定 + 固定 Release Keystore 签名；`/releases/`、`*.jks`、`android/key.properties` 均已 `.gitignore`）
 > - **设计原图**：`D:\Gemini workplace\hbwe_jwxt\design_assets\`
 > - **彩蛋源素材**：`D:\Gemini workplace\oiia_cat_loop\oiia_cat_loop_transparent.webm`（当前启用原版正常实现：`assets/easter_egg/oiia_loop.ogg` + `MediaPlayer` + 84 帧 `Ticker`；无限旋转版音频归档于 `D:\Gemini workplace\oiia_cat_loop\oiia_spin_loop.wav`）
 
@@ -148,7 +148,7 @@ flutter --suppress-analytics --no-version-check build apk --release --target-pla
 ```
 
 - `android/gradle.properties` 已配置 `kotlin.incremental=false`，避免 C/D 跨盘符增量缓存报错。
-- 截至 `v2.1.27+35`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **50 / 50 全部通过**。
+- 截至 `v2.1.28+36`：`flutter analyze --no-pub` **0 issues**，`flutter test --no-pub` **51 / 51 全部通过**。
 
 ## 5. 云端扩展、iOS 适配与后续运维
 - **Cloudflare Worker + D1 SQLite 云服务（`worker/` + `docs/CLOUDFLARE_D1_GUIDE.md`）**：已完整实现 D1 建表迁移（`0001_init.sql` / `0002_admin_auth.sql` / `0003_install_demographics.sql`，含 `installs` 年级/院系/专业/班级匿名群体分布统计、`daily_active` / `feedbacks` / `releases` / `announcements` / `remote_config` / `rate_limits`）、边缘缓存更新检查、匿名日活与年级/专业/班级分布看板、免账号应用内反馈（可选自动转发 GitHub Issue）及 GitHub Actions 自动部署工作流（`.github/workflows/deploy-worker.yml`）。
