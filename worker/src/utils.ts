@@ -68,6 +68,44 @@ export function normalizePlatform(raw: unknown): 'android' | 'ios' | 'other' {
   return 'other';
 }
 
+export function normalizeGradeYear(raw: unknown): string {
+  const s = clampString(raw, 24);
+  if (!s) return '';
+  const m = s.match(/(20\d{2})/);
+  if (!m) return '';
+  const y = Number.parseInt(m[1], 10);
+  if (!Number.isFinite(y) || y < 2015 || y > 2040) return '';
+  return `${y}级`;
+}
+
+export function inferGradeYearFromClass(className: string): string {
+  if (!className) return '';
+  const m4 = className.match(/(20[1-3]\d)/);
+  if (m4) {
+    const y4 = Number.parseInt(m4[1], 10);
+    if (y4 >= 2015 && y4 <= 2040) return `${y4}级`;
+  }
+  const m2 = className.match(/(?:^|[^\d])([1-3]\d)\d{2}(?:[^\d]|$)/);
+  if (m2) {
+    const y2 = 2000 + Number.parseInt(m2[1], 10);
+    if (y2 >= 2015 && y2 <= 2040) return `${y2}级`;
+  }
+  return '';
+}
+
+export function sanitizeCohortLabel(raw: unknown, maxLen: number): string {
+  const s = clampString(raw, maxLen)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!s) return '';
+  // Strictly block accidental student IDs or long numeric identifiers
+  if (/\b20[1-3]\d{7,9}\b/.test(s) || /^\d{7,}$/.test(s)) {
+    return '';
+  }
+  return s;
+}
+
 export function normalizeFeedbackCategory(raw: unknown): 'bug' | 'feature' | 'adapt' | 'other' {
   const s = clampString(raw, 16).toLowerCase();
   if (s === 'bug' || s === 'feature' || s === 'adapt' || s === 'other') return s;

@@ -122,6 +122,19 @@ export function renderAdminHtml(repo: string): string {
     .bar-head{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px}
     .bar-track{height:8px;border-radius:999px;background:#EEF2F7;overflow:hidden}
     .bar-fill{height:100%;background:var(--primary);border-radius:999px}
+    .bar-fill-muted{background:#94A3B8}
+    .bar-fill-teal{background:#0D9488}
+    .bar-sub{color:var(--muted);font-size:11.5px;margin-left:6px;font-weight:500}
+    .cohort-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+    .cohort-head h2{margin:0}
+    .cohort-filter{max-width:220px;padding:6px 10px;font-size:12.5px}
+    .scroll-box{max-height:320px;overflow-y:auto;padding-right:4px}
+    .cohort-table{width:100%;border-collapse:collapse;font-size:13px}
+    .cohort-table th{text-align:left;font-size:11.5px;color:var(--muted);font-weight:700;padding:7px 8px;border-bottom:1px solid var(--border);position:sticky;top:0;background:#fff}
+    .cohort-table td{padding:8px;border-bottom:1px solid #F1F5F9;vertical-align:middle}
+    .cohort-table tr:last-child td{border-bottom:none}
+    .cohort-rank{font-weight:800;color:var(--muted);width:36px}
+    .cohort-cnt{font-weight:800;color:var(--primary);text-align:right;white-space:nowrap}
     .chart{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:14px;border-bottom:1px solid var(--border);overflow-x:auto}
     .chart-col{flex:1;min-width:22px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
     .chart-val{font-size:10px;color:var(--muted);margin-bottom:3px}
@@ -210,6 +223,34 @@ export function renderAdminHtml(repo: string): string {
         <div class="card">
           <h2>近 14 天日活走势</h2>
           <div id="trendChart" class="chart"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="cohort-head">
+              <h2 id="gradeTitle">用户年级分布</h2>
+              <span class="muted" id="gradeSub"></span>
+            </div>
+            <div id="gradeBars"></div>
+          </div>
+          <div class="card">
+            <div class="cohort-head">
+              <h2 id="majorTitle">各专业使用人数</h2>
+              <input id="majorFilterInput" class="cohort-filter hidden" placeholder="筛选专业 / 院系..." oninput="renderMajors()" />
+            </div>
+            <div id="majorBars" class="scroll-box"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="cohort-head">
+            <div>
+              <h2 id="classTitle">各班级使用人数</h2>
+              <div class="muted" id="classSub">零隐私统计：仅记录匿名年级、专业与班级名称，不采集学号与姓名</div>
+            </div>
+            <input id="classFilterInput" class="cohort-filter hidden" placeholder="搜索班级 / 专业 / 年级..." oninput="renderClasses()" />
+          </div>
+          <div id="classTableWrap" class="scroll-box"></div>
         </div>
 
         <div class="grid-2">
@@ -383,6 +424,8 @@ export function renderAdminHtml(repo: string): string {
     let cachedReleases = [];
     let cachedAnns = [];
     let cachedTotalUsers = null;
+    let cachedMajors = [];
+    let cachedClasses = [];
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -627,11 +670,93 @@ export function renderAdminHtml(repo: string): string {
           }).join('')
         : '<div class="muted" style="padding:20px 0">暂无活跃记录（同学打开新版 App 后每日自动上报一次）</div>';
 
+      const demo = d.demographicSummary || {};
+      const withGrade = Number(demo.withGrade ?? 0);
+      document.getElementById('gradeTitle').textContent = '用户年级分布';
+      document.getElementById('gradeSub').textContent = '已上报 ' + withGrade + ' / ' + totalUsers + ' 台';
+      renderGradeBars(d.grades || []);
+
+      cachedMajors = d.majors || [];
+      document.getElementById('majorTitle').textContent = '各专业使用人数（' + cachedMajors.length + ' 个专业）';
+      document.getElementById('majorFilterInput').classList.toggle('hidden', cachedMajors.length < 6);
+      renderMajors();
+
+      cachedClasses = d.classes || [];
+      document.getElementById('classTitle').textContent = '各班级使用人数（' + cachedClasses.length + ' 个班级）';
+      document.getElementById('classFilterInput').classList.toggle('hidden', cachedClasses.length < 6);
+      renderClasses();
+
       document.getElementById('versionTitle').textContent = '版本分布（共 ' + totalUsers + ' 台设备）';
       document.getElementById('platformTitle').textContent = '平台分布（共 ' + totalUsers + ' 台设备）';
       renderBars('versionBars', d.versions || [], 'version');
       renderBars('platformBars', d.platforms || [], 'platform');
       renderDevices(d.recentDevices || []);
+    }
+
+    function renderGradeBars(rows) {
+      const el = document.getElementById('gradeBars');
+      if (!rows.length) { el.innerHTML = '<div class="muted">暂无年级统计数据</div>'; return; }
+      const total = rows.reduce((a, b) => a + (b.count || 0), 0) || 1;
+      el.innerHTML = rows.map(r => {
+        const label = r.grade_year || '未上报';
+        const isUnknown = label === '未上报';
+        const pct = Math.round(((r.count || 0) / total) * 100);
+        return '<div class="bar-item"><div class="bar-head"><span>' + esc(label) + '</span><span>' + esc(r.count) + ' 人 (' + pct + '%)</span></div>' +
+          '<div class="bar-track"><div class="bar-fill' + (isUnknown ? ' bar-fill-muted' : '') + '" style="width:' + pct + '%"></div></div></div>';
+      }).join('');
+    }
+
+    function renderMajors() {
+      const el = document.getElementById('majorBars');
+      const q = (document.getElementById('majorFilterInput')?.value || '').trim().toLowerCase();
+      const rows = q
+        ? cachedMajors.filter(r => ((r.major || '') + ' ' + (r.college || '')).toLowerCase().includes(q))
+        : cachedMajors;
+      if (!cachedMajors.length) {
+        el.innerHTML = '<div class="muted">暂无专业统计（同学升级至 v2.1.27+ 并同步课表后将自动上报匿名专业分布）</div>';
+        return;
+      }
+      if (!rows.length) {
+        el.innerHTML = '<div class="muted">未匹配到相关专业</div>';
+        return;
+      }
+      const total = cachedMajors.reduce((a, b) => a + (b.count || 0), 0) || 1;
+      el.innerHTML = rows.map(r => {
+        const pct = Math.round(((r.count || 0) / total) * 100);
+        const collegeTag = r.college ? '<span class="bar-sub">' + esc(r.college) + '</span>' : '';
+        return '<div class="bar-item"><div class="bar-head"><span><strong>' + esc(r.major) + '</strong>' + collegeTag + '</span><span>' + esc(r.count) + ' 人 (' + pct + '%)</span></div>' +
+          '<div class="bar-track"><div class="bar-fill bar-fill-teal" style="width:' + Math.max(pct, 2) + '%"></div></div></div>';
+      }).join('');
+    }
+
+    function renderClasses() {
+      const el = document.getElementById('classTableWrap');
+      const q = (document.getElementById('classFilterInput')?.value || '').trim().toLowerCase();
+      const rows = q
+        ? cachedClasses.filter(r => ((r.class_name || '') + ' ' + (r.major || '') + ' ' + (r.grade_year || '')).toLowerCase().includes(q))
+        : cachedClasses;
+      if (!cachedClasses.length) {
+        el.innerHTML = '<div class="muted">暂无班级统计（同学升级至 v2.1.27+ 并同步课表后将自动上报匿名班级分布）</div>';
+        return;
+      }
+      if (!rows.length) {
+        el.innerHTML = '<div class="muted">未匹配到相关班级</div>';
+        return;
+      }
+      const maxCnt = Math.max(1, ...cachedClasses.map(r => r.count || 0));
+      el.innerHTML =
+        '<table class="cohort-table"><thead><tr><th>#</th><th>班级</th><th>专业</th><th>年级</th><th style="text-align:right">使用人数</th></tr></thead><tbody>' +
+        rows.map((r, i) => {
+          const barW = Math.max(6, Math.round(((r.count || 0) / maxCnt) * 100));
+          return '<tr>' +
+            '<td class="cohort-rank">' + (i + 1) + '</td>' +
+            '<td><strong>' + esc(r.class_name) + '</strong></td>' +
+            '<td>' + esc(r.major || '—') + '</td>' +
+            '<td>' + (r.grade_year ? '<span class="pill pill-blue">' + esc(r.grade_year) + '</span>' : '<span class="muted">—</span>') + '</td>' +
+            '<td class="cohort-cnt">' + esc(r.count) + ' 人<div class="bar-track" style="height:5px;width:72px;margin-left:auto;margin-top:3px"><div class="bar-fill" style="width:' + barW + '%"></div></div></td>' +
+          '</tr>';
+        }).join('') +
+        '</tbody></table>';
     }
 
     function renderDevices(rows) {
@@ -640,8 +765,12 @@ export function renderAdminHtml(repo: string): string {
       el.innerHTML = rows.map(r => {
         const shortId = (r.install_id || '').slice(0, 8) + '…' + (r.install_id || '').slice(-4);
         const lastSeen = (r.last_seen_at || '').slice(0, 19).replace('T', ' ');
+        const cohortTags =
+          (r.grade_year ? ' <span class="pill pill-blue">' + esc(r.grade_year) + '</span>' : '') +
+          (r.major ? ' <span class="pill pill-ok">' + esc(r.major) + '</span>' : '') +
+          (r.class_name ? ' <span class="pill pill-gray">' + esc(r.class_name) + '</span>' : '');
         return '<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
-          '<div><code>' + esc(shortId) + '</code> <span class="pill pill-info">v' + esc(r.last_version) + '</span> <span class="pill pill-gray">' + esc(r.platform) + '</span>' +
+          '<div><code>' + esc(shortId) + '</code> <span class="pill pill-blue">v' + esc(r.last_version) + '</span> <span class="pill pill-gray">' + esc(r.platform) + '</span>' + cohortTags +
           '<div class="muted" style="margin-top:3px">首次 v' + esc(r.first_version) + ' · 最近活跃 ' + esc(lastSeen) + ' UTC · 上报 ' + esc(r.total_pings) + ' 次</div></div>' +
           '<button class="btn-ghost btn-sm" onclick="deleteDevice(\\'' + esc(r.install_id) + '\\')">清理</button>' +
         '</div>';

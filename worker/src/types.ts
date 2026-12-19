@@ -45,6 +45,10 @@ export interface PingBody {
   buildNumber?: unknown;
   platform?: unknown;
   osVersion?: unknown;
+  gradeYear?: unknown;
+  college?: unknown;
+  major?: unknown;
+  className?: unknown;
 }
 
 export interface FeedbackBody {

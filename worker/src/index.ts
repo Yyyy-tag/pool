@@ -20,6 +20,7 @@ import {
   formatReleaseNotesForApp,
   hashAdminPassword,
   hashClientIp,
+  inferGradeYearFromClass,
   isAuthorizedAdminAsync,
   isValidInstallId,
   isValidVersion,
@@ -27,10 +28,12 @@ import {
   jsonResponse,
   loadAdminAuth,
   normalizeFeedbackCategory,
+  normalizeGradeYear,
   normalizePlatform,
   parseIntSafe,
   randomHex,
   readJsonBody,
+  sanitizeCohortLabel,
   sanitizeDiagnostics,
   timingSafeEqual,
 } from './utils';
@@ -195,6 +198,10 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
   const buildNumber = parseIntSafe(body.buildNumber, 0, 0, 999999);
   const platform = normalizePlatform(body.platform);
   const osVersion = clampString(body.osVersion, 48);
+  const college = sanitizeCohortLabel(body.college, 40);
+  const major = sanitizeCohortLabel(body.major, 48);
+  const className = sanitizeCohortLabel(body.className, 48);
+  const gradeYear = normalizeGradeYear(body.gradeYear) || inferGradeYearFromClass(className);
 
   if (!isValidInstallId(installId)) {
     return errorResponse(400, 'INVALID_INSTALL_ID', 'installId must be 12-64 url-safe characters');
@@ -210,17 +217,33 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
     env.DB.prepare(
       `INSERT INTO installs (
          install_id, platform, first_version, last_version,
-         last_build, os_version, first_seen_at, last_seen_at, total_pings
+         last_build, os_version, first_seen_at, last_seen_at, total_pings,
+         grade_year, college, major, class_name
        )
-       VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?6, 1)
+       VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?6, 1, ?7, ?8, ?9, ?10)
        ON CONFLICT(install_id) DO UPDATE SET
          platform = excluded.platform,
          last_version = excluded.last_version,
          last_build = excluded.last_build,
          os_version = CASE WHEN excluded.os_version != '' THEN excluded.os_version ELSE installs.os_version END,
          last_seen_at = excluded.last_seen_at,
-         total_pings = installs.total_pings + 1`,
-    ).bind(installId, platform, appVersion, buildNumber, osVersion, nowIso),
+         total_pings = installs.total_pings + 1,
+         grade_year = CASE WHEN excluded.grade_year != '' THEN excluded.grade_year ELSE installs.grade_year END,
+         college = CASE WHEN excluded.college != '' THEN excluded.college ELSE installs.college END,
+         major = CASE WHEN excluded.major != '' THEN excluded.major ELSE installs.major END,
+         class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE installs.class_name END`,
+    ).bind(
+      installId,
+      platform,
+      appVersion,
+      buildNumber,
+      osVersion,
+      nowIso,
+      gradeYear,
+      college,
+      major,
+      className,
+    ),
     env.DB.prepare(
       `INSERT INTO daily_active (day, install_id, app_version, build_number, platform, created_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -363,6 +386,10 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     openFeedbacks,
     versions,
     platforms,
+    grades,
+    majors,
+    classes,
+    demoCoverage,
     dailyTrend,
     recentDevices,
   ] = await Promise.all([
@@ -396,6 +423,35 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
         ORDER BY count DESC`,
     ).all<{ platform: string; count: number }>(),
     env.DB.prepare(
+      `SELECT CASE WHEN grade_year = '' THEN '未上报' ELSE grade_year END AS grade_year,
+              COUNT(*) AS count
+         FROM installs
+        GROUP BY CASE WHEN grade_year = '' THEN '未上报' ELSE grade_year END
+        ORDER BY CASE WHEN grade_year = '' THEN 1 ELSE 0 END ASC, grade_year DESC`,
+    ).all<{ grade_year: string; count: number }>(),
+    env.DB.prepare(
+      `SELECT major, MAX(college) AS college, COUNT(*) AS count
+         FROM installs
+        WHERE major != ''
+        GROUP BY major
+        ORDER BY count DESC, major ASC
+        LIMIT 80`,
+    ).all<{ major: string; college: string; count: number }>(),
+    env.DB.prepare(
+      `SELECT class_name, MAX(major) AS major, MAX(grade_year) AS grade_year, COUNT(*) AS count
+         FROM installs
+        WHERE class_name != ''
+        GROUP BY class_name
+        ORDER BY count DESC, class_name ASC
+        LIMIT 150`,
+    ).all<{ class_name: string; major: string; grade_year: string; count: number }>(),
+    env.DB.prepare(
+      `SELECT SUM(CASE WHEN grade_year != '' THEN 1 ELSE 0 END) AS with_grade,
+              SUM(CASE WHEN major != '' THEN 1 ELSE 0 END) AS with_major,
+              SUM(CASE WHEN class_name != '' THEN 1 ELSE 0 END) AS with_class
+         FROM installs`,
+    ).first<{ with_grade: number | null; with_major: number | null; with_class: number | null }>(),
+    env.DB.prepare(
       `SELECT day, COUNT(*) AS dau
          FROM daily_active
         WHERE day >= ?1
@@ -406,7 +462,8 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       .all<{ day: string; dau: number }>(),
     env.DB.prepare(
       `SELECT install_id, platform, first_version, last_version, last_build,
-              first_seen_at, last_seen_at, total_pings
+              first_seen_at, last_seen_at, total_pings,
+              grade_year, college, major, class_name
          FROM installs
         ORDER BY last_seen_at DESC
         LIMIT 50`,
@@ -419,6 +476,10 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       first_seen_at: string;
       last_seen_at: string;
       total_pings: number;
+      grade_year: string;
+      college: string;
+      major: string;
+      class_name: string;
     }>(),
   ]);
 
@@ -433,8 +494,16 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       mau: mau?.c ?? 0,
       openFeedbacks: openFeedbacks?.c ?? 0,
     },
+    demographicSummary: {
+      withGrade: Number(demoCoverage?.with_grade ?? 0),
+      withMajor: Number(demoCoverage?.with_major ?? 0),
+      withClass: Number(demoCoverage?.with_class ?? 0),
+    },
     versions: versions.results ?? [],
     platforms: platforms.results ?? [],
+    grades: grades.results ?? [],
+    majors: majors.results ?? [],
+    classes: classes.results ?? [],
     dailyTrend: dailyTrend.results ?? [],
     recentDevices: recentDevices.results ?? [],
   });
