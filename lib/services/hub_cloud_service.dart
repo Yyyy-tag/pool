@@ -14,7 +14,7 @@ import '../models/hub_models.dart';
 /// Worker URL is configured.
 class HubCloudService {
   static const _keyAnonInstallId = 'hub_anon_install_id_v1';
-  static const _keyLastPingDay = 'hub_last_ping_day_v1';
+  static const _keyLastPingDay = 'hub_last_ping_day_v2';
   static const _keyDismissedUpdateVersion = 'hub_dismissed_update_ver_v1';
   static const _keySeenUpdateVersion = 'hub_seen_update_ver_v1';
   static const _keySeenAnnouncementId = 'hub_seen_announcement_id_v1';
@@ -27,6 +27,7 @@ class HubCloudService {
   final String _defaultMirrorPrefix;
   final DateTime Function() _clock;
   Future<bool>? _inFlightPing;
+  String? _inFlightPingSig;
 
   bool _lastWorkerReachable = false;
   bool get lastWorkerReachable => _lastWorkerReachable;
@@ -215,7 +216,7 @@ class HubCloudService {
   /// falls back to a persisted random hex ID elsewhere.
   Future<String> getOrCreateAnonymousInstallId() async {
     final prefs = await SharedPreferences.getInstance();
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       try {
         final nativeId = await _launcherChannel
             .invokeMethod<String>('getAnonymousDeviceId');
@@ -240,23 +241,60 @@ class HubCloudService {
     return id;
   }
 
+  static String _sanitizeCohortLabel(String raw, int maxLen) {
+    final clean = raw.replaceAll(RegExp(r'[\r\n\t]+'), ' ').replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    if (clean.isEmpty) return '';
+    // Strictly prevent accidental student IDs or numeric IDs from being sent
+    if (RegExp(r'\b20[1-3]\d{7,9}\b').hasMatch(clean) ||
+        RegExp(r'^\d{7,}$').hasMatch(clean)) {
+      return '';
+    }
+    return clean.length > maxLen ? clean.substring(0, maxLen) : clean;
+  }
+
+  static String _normalizeGradeYearLabel(String raw) {
+    final m = RegExp(r'(20\d{2})').firstMatch(raw.trim());
+    if (m == null) return '';
+    final y = int.tryParse(m.group(1)!);
+    if (y == null || y < 2015 || y > 2040) return '';
+    return '$y级';
+  }
+
   /// Sends at most one anonymous daily active ping per Beijing calendar day
-  /// (and once immediately after an app version upgrade on the same day so
-  /// version distribution stays accurate). Single-flight guarded & never throws.
+  /// (and once immediately after an app version upgrade or when cohort info
+  /// like grade/major/class becomes newly available so admin charts stay fresh).
+  /// Privacy guarantee: NEVER transmits studentId, personal name, or cookies.
   Future<bool> sendDailyPingIfNeeded({
     String appVersion = JwxtConstants.appVersion,
     int buildNumber = JwxtConstants.appBuildNumber,
+    String gradeYear = '',
+    String college = '',
+    String major = '',
+    String className = '',
   }) {
+    final cleanGrade = _normalizeGradeYearLabel(gradeYear);
+    final cleanCollege = _sanitizeCohortLabel(college, 40);
+    final cleanMajor = _sanitizeCohortLabel(major, 48);
+    final cleanClass = _sanitizeCohortLabel(className, 48);
+    final sig = '$appVersion|$buildNumber|$cleanGrade|$cleanCollege|$cleanMajor|$cleanClass';
+
     final active = _inFlightPing;
-    if (active != null) return active;
+    if (active != null && _inFlightPingSig == sig) return active;
+
     final future = _sendDailyPingInternal(
       appVersion: appVersion,
       buildNumber: buildNumber,
+      gradeYear: cleanGrade,
+      college: cleanCollege,
+      major: cleanMajor,
+      className: cleanClass,
     );
     _inFlightPing = future;
+    _inFlightPingSig = sig;
     future.whenComplete(() {
       if (identical(_inFlightPing, future)) {
         _inFlightPing = null;
+        _inFlightPingSig = null;
       }
     });
     return future;
@@ -265,32 +303,52 @@ class HubCloudService {
   Future<bool> _sendDailyPingInternal({
     required String appVersion,
     required int buildNumber,
+    required String gradeYear,
+    required String college,
+    required String major,
+    required String className,
   }) async {
     if (!isCloudConfigured) return false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final today = beijingDayKey(_clock());
-      final stamp = '${today}_${appVersion}_$buildNumber';
+      final cohortSig = [gradeYear, college, major, className].join('|');
+      final stamp = '${today}_${appVersion}_${buildNumber}_$cohortSig';
       if (prefs.getString(_keyLastPingDay) == stamp) {
         return false;
       }
       final installId = await getOrCreateAnonymousInstallId();
+      final payload = <String, dynamic>{
+        'installId': installId,
+        'appVersion': appVersion,
+        'buildNumber': buildNumber,
+        'platform': currentPlatformName(),
+        'osVersion': Platform.operatingSystemVersion.length > 48
+            ? Platform.operatingSystemVersion.substring(0, 48)
+            : Platform.operatingSystemVersion,
+        if (gradeYear.isNotEmpty) 'gradeYear': gradeYear,
+        if (college.isNotEmpty) 'college': college,
+        if (major.isNotEmpty) 'major': major,
+        if (className.isNotEmpty) 'className': className,
+      };
       final res = await _dio.post<dynamic>(
         '$_cloudApiBaseUrl/api/v1/ping',
-        data: {
-          'installId': installId,
-          'appVersion': appVersion,
-          'buildNumber': buildNumber,
-          'platform': currentPlatformName(),
-          'osVersion': Platform.operatingSystemVersion.length > 48
-              ? Platform.operatingSystemVersion.substring(0, 48)
-              : Platform.operatingSystemVersion,
-        },
+        data: payload,
         options: Options(contentType: Headers.jsonContentType),
       );
       if ((res.statusCode ?? 500) < 300) {
         _lastWorkerReachable = true;
-        await prefs.setString(_keyLastPingDay, stamp);
+        final respMap = _asJsonMap(res.data);
+        final hasCohort = gradeYear.isNotEmpty ||
+            college.isNotEmpty ||
+            major.isNotEmpty ||
+            className.isNotEmpty;
+        // Only lock the daily dedup stamp once the backend acknowledges
+        // `cohortSaved: true` (or when no cohort data was attached), so an
+        // outdated Worker before migration never blocks a re-ping.
+        if (!hasCohort || respMap?['cohortSaved'] == true) {
+          await prefs.setString(_keyLastPingDay, stamp);
+        }
         return true;
       }
     } catch (_) {
@@ -447,7 +505,7 @@ class HubCloudService {
         return HubFeedbackResult(
           ok: true,
           feedbackId: id,
-          message: '感谢你的反馈！',
+          message: '感谢反馈，水池会记住你的贡献',
         );
       }
       final errObj = map?['error'];

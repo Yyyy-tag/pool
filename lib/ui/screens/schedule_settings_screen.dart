@@ -270,10 +270,10 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
                 ),
                 ListTile(
                   dense: true,
-                  title: const Text('午间第 5 节'),
+                  title: const Text('上午第 5 节'),
                   trailing: Text(fmt(noon),
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  onTap: () => pick('第 5 节', noon, (v) => noon = v),
+                  onTap: () => pick('上午第 5 节', noon, (v) => noon = v),
                 ),
                 ListTile(
                   dense: true,
@@ -334,10 +334,9 @@ class _ScheduleSettingsScreenState extends State<ScheduleSettingsScreen> {
   }
 
   String _sectionTag(int periodIndex) {
-    if (periodIndex <= 4) return '上午';
-    if (periodIndex == 5) return '午休 / 第5节';
+    if (periodIndex <= 5) return '上午';
     if (periodIndex <= 9) return '下午';
-    return '晚自习';
+    return '晚上';
   }
 
   @override

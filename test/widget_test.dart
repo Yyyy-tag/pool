@@ -662,13 +662,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('请至少输入 4 个字的反馈说明'), findsNWidgets(2));
 
-    // Enter valid feedback -> submit -> shows clean thank-you toast WITHOUT #42 sequence id
+    // Enter valid feedback -> submit -> smoothly transitions inside sheet to saluting cat gif + exact quote (no #42)
     await tester.enterText(find.byType(TextField).first, '界面很好看，希望越来越棒');
     await tester.tap(find.text('提交'));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('感谢你的反馈！'), findsOneWidget);
+    expect(find.byKey(const ValueKey('feedback_salute_cat_gif')), findsOneWidget);
+    expect(find.text('感谢反馈，水池会记住你的贡献'), findsOneWidget);
     expect(find.textContaining('#42'), findsNothing);
+
+    // Tap 「完成」 -> closes feedback sheet cleanly
+    await tester.tap(find.text('完成'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('feedback_salute_cat_gif')), findsNothing);
 
     ShuichiToast.dismiss();
     await tester.pump();

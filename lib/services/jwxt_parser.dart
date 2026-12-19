@@ -166,8 +166,14 @@ class JwxtParser {
     }
 
     return RoomFilterOptions(
-      campuses: extractOptions(['select#xqh_id', 'select[name="xqh_id"]']),
-      buildings: extractOptions(['select#lh', 'select[name="lh"]', 'select#jxl']),
+      campuses: extractOptions(['select#xqh_id', 'select[name="xqh_id"]'])
+          .where((o) => !RegExp(r'(高新|沧州师院|师范学院|师院)').hasMatch(o.label))
+          .toList(),
+      buildings: extractOptions(['select#lh', 'select[name="lh"]', 'select#jxl'])
+          .where((o) =>
+              !RegExp(r'(第?[7七]号?教学楼|[7七]号楼|[7七]教|沧州师院|师范学院|师院|^校园$)')
+                  .hasMatch(o.label))
+          .toList(),
       roomTypes: extractOptions(['select#cdlb_id', 'select[name="cdlb_id"]']),
     );
   }
@@ -218,8 +224,40 @@ class JwxtParser {
     return TimetableData(
       xnm: xnm,
       xqm: xqm,
+      studentId: (xsxx['XH'] ?? xsxx['xh'] ?? xsxx['XH_ID'] ?? xsxx['xh_id'] ?? '')
+          .toString()
+          .trim(),
       studentName: (xsxx['XM'] ?? xsxx['xm'] ?? '').toString().trim(),
-      className: (xsxx['BJMC'] ?? xsxx['bjmc'] ?? '').toString().trim(),
+      className: (xsxx['BJMC'] ?? xsxx['bjmc'] ?? xsxx['BJ'] ?? xsxx['bj'] ?? '')
+          .toString()
+          .trim(),
+      college: (xsxx['JGMC'] ??
+              xsxx['jgmc'] ??
+              xsxx['XYMC'] ??
+              xsxx['xymc'] ??
+              xsxx['BMMC'] ??
+              xsxx['bmmc'] ??
+              xsxx['YXMC'] ??
+              xsxx['yxmc'] ??
+              '')
+          .toString()
+          .trim(),
+      major: (xsxx['ZYMC'] ??
+              xsxx['zymc'] ??
+              xsxx['ZYFXMC'] ??
+              xsxx['zyfxmc'] ??
+              '')
+          .toString()
+          .trim(),
+      gradeYear: (xsxx['NJDM_ID'] ??
+              xsxx['njdm_id'] ??
+              xsxx['NJMC'] ??
+              xsxx['njmc'] ??
+              xsxx['NJ'] ??
+              xsxx['nj'] ??
+              '')
+          .toString()
+          .trim(),
       courses: courses,
       syncedAt: DateTime.now(),
     );
@@ -261,20 +299,20 @@ class JwxtParser {
       final roomName = (m['cdmc'] ?? m['cdbh'] ?? '').toString().trim();
       if (roomName.isEmpty) continue;
 
-      rooms.add(
-        EmptyRoomItem(
-          roomId: (m['cd_id'] ?? m['cdbh'] ?? roomName).toString().trim(),
-          roomCode: (m['cdbh'] ?? m['cd_id'] ?? roomName).toString().trim(),
-          roomName: roomName,
-          building: (m['jxlmc'] ?? m['lh'] ?? '').toString().trim(),
-          campus: (m['xqmc'] ?? '').toString().trim(),
-          roomType: (m['cdlbmc'] ?? '').toString().trim(),
-          seats: int.tryParse('${m['zws'] ?? m['zdskzws'] ?? 0}') ?? 0,
-          examSeats: int.tryParse('${m['kszws1'] ?? m['kszws'] ?? 0}') ?? 0,
-          floor: (m['lc'] ?? '').toString().trim(),
-          department: (m['sybm'] ?? m['glbm'] ?? m['tgbm'] ?? '').toString().trim(),
-        ),
+      final room = EmptyRoomItem(
+        roomId: (m['cd_id'] ?? m['cdbh'] ?? roomName).toString().trim(),
+        roomCode: (m['cdbh'] ?? m['cd_id'] ?? roomName).toString().trim(),
+        roomName: roomName,
+        building: (m['jxlmc'] ?? m['lh'] ?? '').toString().trim(),
+        campus: (m['xqmc'] ?? '').toString().trim(),
+        roomType: (m['cdlbmc'] ?? '').toString().trim(),
+        seats: int.tryParse('${m['zws'] ?? m['zdskzws'] ?? 0}') ?? 0,
+        examSeats: int.tryParse('${m['kszws1'] ?? m['kszws'] ?? 0}') ?? 0,
+        floor: (m['lc'] ?? '').toString().trim(),
+        department: (m['sybm'] ?? m['glbm'] ?? m['tgbm'] ?? '').toString().trim(),
       );
+      if (room.isExcludedClassroom) continue;
+      rooms.add(room);
     }
     return rooms;
   }
@@ -350,6 +388,47 @@ class JwxtParser {
       );
     }
     return grades;
+  }
+
+  /// Extracts student cohort metadata (`college`, `major`, `className`, `gradeYear`)
+  /// embedded on Zhengfang grade rows as a zero-extra-request fallback when
+  /// timetable `xsxx` omits fields such as `ZYMC` or `JGMC`.
+  static ({String college, String major, String className, String gradeYear})
+      extractProfileMetaFromGradesJson(Map<String, dynamic> json) {
+    final items = (json['items'] as List?) ?? const <dynamic>[];
+    String college = '';
+    String major = '';
+    String className = '';
+    String gradeYear = '';
+    for (final raw in items) {
+      if (raw is! Map) continue;
+      final m = Map<String, dynamic>.from(raw);
+      if (college.isEmpty) {
+        college = (m['jgmc'] ?? m['xymc'] ?? m['yxmc'] ?? '').toString().trim();
+      }
+      if (major.isEmpty) {
+        major = (m['zymc'] ?? m['zyfxmc'] ?? '').toString().trim();
+      }
+      if (className.isEmpty) {
+        className = (m['bj'] ?? m['bjmc'] ?? '').toString().trim();
+      }
+      if (gradeYear.isEmpty) {
+        gradeYear =
+            (m['njdm_id'] ?? m['njmc'] ?? m['nj'] ?? '').toString().trim();
+      }
+      if (college.isNotEmpty &&
+          major.isNotEmpty &&
+          className.isNotEmpty &&
+          gradeYear.isNotEmpty) {
+        break;
+      }
+    }
+    return (
+      college: college,
+      major: major,
+      className: className,
+      gradeYear: gradeYear,
+    );
   }
 
   /// Parses Zhengfang exam schedule JSON (`/kwgl/kscx_cxXsksxxIndex.html`).

@@ -254,7 +254,7 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
     ).bind(day, installId, appVersion, buildNumber, platform, nowIso),
   ]);
 
-  return jsonResponse({ ok: true, day });
+  return jsonResponse({ ok: true, day, cohortSaved: true });
 }
 
 async function handleFeedback(
@@ -483,6 +483,23 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     }>(),
   ]);
 
+  const platformCounts = new Map<string, number>([
+    ['android', 0],
+    ['ios', 0],
+  ]);
+  for (const row of platforms.results ?? []) {
+    const k = row.platform === 'android' || row.platform === 'ios' ? row.platform : 'other';
+    platformCounts.set(k, (platformCounts.get(k) ?? 0) + Number(row.count ?? 0));
+  }
+  const normalizedPlatforms: Array<{ platform: string; count: number }> = [
+    { platform: 'Android', count: platformCounts.get('android') ?? 0 },
+    { platform: 'iOS (苹果)', count: platformCounts.get('ios') ?? 0 },
+  ];
+  const otherPlatformCount = platformCounts.get('other') ?? 0;
+  if (otherPlatformCount > 0) {
+    normalizedPlatforms.push({ platform: '其他', count: otherPlatformCount });
+  }
+
   return jsonResponse({
     ok: true,
     day: today,
@@ -500,7 +517,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       withClass: Number(demoCoverage?.with_class ?? 0),
     },
     versions: versions.results ?? [],
-    platforms: platforms.results ?? [],
+    platforms: normalizedPlatforms,
     grades: grades.results ?? [],
     majors: majors.results ?? [],
     classes: classes.results ?? [],

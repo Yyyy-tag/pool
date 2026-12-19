@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -257,18 +258,33 @@ void main() {
       expect(winter.periodAt(1).start, '08:00');
       expect(winter.periodAt(1).end, '08:45');
       expect(winter.periodAt(2).start, '08:50');
+      expect(winter.periodAt(2).end, '09:35');
       expect(winter.periodAt(3).start, '09:50');
+      expect(winter.periodAt(4).end, '11:25');
+      expect(winter.periodAt(5).start, '11:30');
+      expect(winter.periodAt(5).end, '12:15');
       expect(winter.periodAt(6).start, '14:00');
       expect(winter.periodAt(7).start, '14:50');
       expect(winter.periodAt(8).start, '15:50');
+      expect(winter.periodAt(9).end, '17:25');
       expect(winter.periodAt(10).start, '19:00');
       expect(winter.periodAt(11).end, '20:35');
 
       final summer = ScheduleConfig.forSeason(ScheduleSeason.summer);
+      expect(summer.periodAt(5).start, '11:30');
+      expect(summer.periodAt(5).end, '12:15');
       expect(summer.periodAt(6).start, '14:30');
       expect(summer.periodAt(8).start, '16:20');
+      expect(summer.periodAt(9).end, '17:55');
       expect(summer.periodAt(10).start, '19:30');
       expect(summer.periodAt(11).end, '21:05');
+
+      // Legacy saved winter JSON with stale 12:00 period 5 auto-upgrades to 11:30-12:15
+      final staleJson = winter.toJsonString().replaceAll('11:30', '12:00').replaceAll('12:15', '12:45');
+      final upgraded = ScheduleConfig.fromJsonString(staleJson);
+      expect(upgraded.season, ScheduleSeason.winter);
+      expect(upgraded.periodAt(5).start, '11:30');
+      expect(upgraded.periodAt(5).end, '12:15');
 
       final custom = ScheduleConfig.buildFromStarts(
         morningStartMin: 8 * 60 + 10,
@@ -1929,6 +1945,223 @@ void main() {
       for (final c in courses) {
         expect(colorMapShuffled[c], colorMap[c]);
       }
+    });
+
+    test(
+        'salute_cat.webp decodes cleanly via Skia with 43 frames and zero previous-frame ghosting',
+        () async {
+      final bytes =
+          File('assets/easter_egg/salute_cat.webp').readAsBytesSync();
+      final codec = await ui.instantiateImageCodec(bytes);
+      expect(codec.frameCount, 43);
+
+      // Decode sequentially through frame 35 to exercise real Skia frame disposal
+      ui.Image? frame0Img;
+      ui.Image? frame35Img;
+      for (int i = 0; i <= 35; i++) {
+        final fi = await codec.getNextFrame();
+        if (i == 0) {
+          frame0Img = fi.image;
+        } else if (i == 35) {
+          frame35Img = fi.image;
+        } else {
+          fi.image.dispose();
+        }
+      }
+
+      expect(frame0Img!.width, 366);
+      expect(frame0Img.height, 340);
+      final rgba0 =
+          (await frame0Img.toByteData(format: ui.ImageByteFormat.rawRgba))!
+              .buffer
+              .asUint8List();
+      final rgba35 =
+          (await frame35Img!.toByteData(format: ui.ImageByteFormat.rawRgba))!
+              .buffer
+              .asUint8List();
+
+      // Pixel (45, 210) is on the raised saluting arm in frame 0 (opaque),
+      // and MUST be completely cleared (alpha == 0) in frame 35 (handshake)!
+      final off = (210 * 366 + 45) * 4 + 3;
+      expect(rgba0[off], greaterThan(180));
+      expect(rgba35[off], 0);
+
+      frame0Img.dispose();
+      frame35Img.dispose();
+      codec.dispose();
+    });
+
+    test(
+        'EmptyRoomItem & JwxtParser exclude useless placeholders, 沧州师院, and 高新区/7号楼 while keeping 本部 classrooms',
+        () {
+      final parsed = JwxtParser.parseEmptyRoomsJson({
+        'items': [
+          {'cd_id': '1', 'cdbh': '2-B503', 'cdmc': '2-B503', 'jxlmc': '2号楼', 'xqmc': '本部', 'zws': '72'},
+          {'cd_id': '2', 'cdbh': '4-B308', 'cdmc': '4-B308', 'jxlmc': '4号楼', 'xqmc': '本部', 'zws': '90'},
+          {'cd_id': '3', 'cdbh': 'DH1', 'cdmc': '大学生活动中心', 'jxlmc': '大活', 'xqmc': '本部', 'zws': '400'},
+          {'cd_id': '4', 'cdbh': 'WLXX', 'cdmc': '网络学习', 'jxlmc': '无楼号', 'xqmc': '本部', 'zws': '0'},
+          {'cd_id': '5', 'cdbh': 'XNPT', 'cdmc': '校内普通教室', 'jxlmc': '无楼号', 'xqmc': '本部', 'zws': '0'},
+          {'cd_id': '6', 'cdbh': 'XNJF', 'cdmc': '校内机房', 'jxlmc': '无楼号', 'xqmc': '本部', 'zws': '0'},
+          {'cd_id': '7', 'cdbh': 'XY', 'cdmc': '校园', 'jxlmc': '校园', 'xqmc': '本部', 'zws': '0'},
+          {'cd_id': '8', 'cdbh': 'CZSY1', 'cdmc': '沧州师院东阶1', 'jxlmc': '沧州师院', 'xqmc': '沧州师院', 'zws': '100'},
+          {'cd_id': '9', 'cdbh': '7-A101', 'cdmc': '7-A101', 'jxlmc': '7号楼', 'xqmc': '高新区校区', 'zws': '60'},
+          {'cd_id': '10', 'cdbh': 'GXQ2', 'cdmc': '实训室1', 'jxlmc': '无楼号', 'xqmc': '高新区校区', 'zws': '50'},
+        ],
+      });
+
+      expect(parsed.map((r) => r.roomName).toList(), [
+        '2-B503',
+        '4-B308',
+        '大学生活动中心',
+      ]);
+
+      final opts = JwxtParser.parseRoomFilterOptions('''
+        <select id="xqh_id">
+          <option value="">全部</option>
+          <option value="1">本部</option>
+          <option value="2">高新区校区</option>
+          <option value="3">沧州师院</option>
+        </select>
+        <select id="lh">
+          <option value="1">1号楼</option>
+          <option value="7">7号楼</option>
+          <option value="9">校园</option>
+        </select>
+      ''');
+      expect(opts.campuses.map((e) => e.label).toList(), ['本部']);
+      expect(opts.buildings.map((e) => e.label).toList(), ['1号楼']);
+    });
+
+    test(
+        'parseTimetableJson captures xsxx college/major/gradeYear and HubCloudService sends privacy-safe cohort ping',
+        () async {
+      final tt = JwxtParser.parseTimetableJson(
+        {
+          'xsxx': {
+            'XM': '张同学',
+            'BJMC': '水工2402班',
+            'JGMC': '水利工程系',
+            'ZYMC': '水利水电工程',
+            'NJDM_ID': '2024',
+          },
+          'kbList': const [],
+        },
+        xnm: '2026',
+        xqm: '3',
+      );
+      expect(tt.studentName, '张同学');
+      expect(tt.className, '水工2402班');
+      expect(tt.college, '水利工程系');
+      expect(tt.major, '水利水电工程');
+      expect(tt.gradeYear, '2024');
+
+      final gradeMeta = JwxtParser.extractProfileMetaFromGradesJson({
+        'items': [
+          {
+            'kcmc': '水力学',
+            'jgmc': '水利工程系',
+            'zymc': '水利水电工程',
+            'bj': '水工2402班',
+            'njdm_id': '2024',
+          },
+        ],
+      });
+      expect(gradeMeta.college, '水利工程系');
+      expect(gradeMeta.major, '水利水电工程');
+      expect(gradeMeta.className, '水工2402班');
+      expect(gradeMeta.gradeYear, '2024');
+
+      SharedPreferences.setMockInitialValues({});
+      final sentPayloads = <Map<String, dynamic>>[];
+      bool serverSupportsCohort = false;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            sentPayloads.add(Map<String, dynamic>.from(options.data as Map));
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'ok': true,
+                  if (serverSupportsCohort) 'cohortSaved': true,
+                },
+              ),
+            );
+          },
+        ),
+      );
+
+      final hub = HubCloudService(
+        dio: dio,
+        cloudApiBaseUrl: 'https://example.test',
+        clock: () => DateTime.utc(2026, 12, 19, 4, 0),
+      );
+
+      // 1. Cold-start ping without demographics
+      expect(
+        await hub.sendDailyPingIfNeeded(appVersion: '2.1.27', buildNumber: 35),
+        isTrue,
+      );
+      expect(sentPayloads.length, 1);
+      expect(sentPayloads.last.containsKey('gradeYear'), isFalse);
+
+      // 2. Duplicate call with same empty demographics -> deduped
+      expect(
+        await hub.sendDailyPingIfNeeded(appVersion: '2.1.27', buildNumber: 35),
+        isFalse,
+      );
+      expect(sentPayloads.length, 1);
+
+      // 3. Ping against older Worker (without cohortSaved) must NOT permanently lock stamp
+      expect(
+        await hub.sendDailyPingIfNeeded(
+          appVersion: '2.1.27',
+          buildNumber: 35,
+          gradeYear: '2024',
+          college: '水利工程系',
+          major: '水利水电工程',
+          className: '水工2402班',
+        ),
+        isTrue,
+      );
+      expect(sentPayloads.length, 2);
+
+      // 4. Once backend upgrades and acknowledges cohortSaved: true -> sends and then dedupes
+      serverSupportsCohort = true;
+      expect(
+        await hub.sendDailyPingIfNeeded(
+          appVersion: '2.1.27',
+          buildNumber: 35,
+          gradeYear: '2024',
+          college: '水利工程系',
+          major: '水利水电工程',
+          className: '水工2402班',
+        ),
+        isTrue,
+      );
+      expect(sentPayloads.length, 3);
+      expect(sentPayloads.last['gradeYear'], '2024级');
+      expect(sentPayloads.last['college'], '水利工程系');
+      expect(sentPayloads.last['major'], '水利水电工程');
+      expect(sentPayloads.last['className'], '水工2402班');
+      expect(sentPayloads.last.containsKey('studentId'), isFalse);
+      expect(sentPayloads.last.containsKey('name'), isFalse);
+
+      // 5. Repeat with same cohort metadata on same day -> deduped
+      expect(
+        await hub.sendDailyPingIfNeeded(
+          appVersion: '2.1.27',
+          buildNumber: 35,
+          gradeYear: '2024级',
+          college: '水利工程系',
+          major: '水利水电工程',
+          className: '水工2402班',
+        ),
+        isFalse,
+      );
+      expect(sentPayloads.length, 3);
     });
   });
 }

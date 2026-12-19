@@ -1,4 +1,4 @@
-name: Release Android APK
+name: Release Android APK & iOS IPA
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v2.1.17)'
+        description: 'Release tag name (e.g. v2.1.27)'
         required: true
         type: string
 
@@ -15,8 +15,10 @@ permissions:
   contents: write
 
 jobs:
-  build-release:
+  build-android:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.prep.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -78,30 +80,113 @@ jobs:
               --split-debug-info=build/app/outputs/symbols
           fi
 
-      - name: Prepare release artifacts
+      - name: Prepare Android release files & notes
         id: prep
         shell: bash
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/shuichi-${TAG}.apk"
-          (cd dist && sha256sum "shuichi-${TAG}.apk" > SHA256SUMS.txt)
           dart run .github/scripts/generate_release_notes.dart \
             --tag "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --apk "dist/shuichi-${TAG}.apk" \
-            --sha "dist/SHA256SUMS.txt" \
             --out "dist/RELEASE_NOTES.md"
           cat dist/RELEASE_NOTES.md
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
+      - name: Upload Android release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: |
+            dist/shuichi-${{ steps.prep.outputs.tag }}.apk
+            dist/RELEASE_NOTES.md
+          retention-days: 7
+
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build unsigned iOS Release app
+        env:
+          SHUICHI_API_BASE: ${{ vars.SHUICHI_API_BASE }}
+        run: |
+          if [ -n "${SHUICHI_API_BASE}" ]; then
+            flutter build ios --release --no-codesign \
+              --obfuscate \
+              --split-debug-info=build/ios/symbols \
+              --dart-define=SHUICHI_API_BASE="${SHUICHI_API_BASE}"
+          else
+            flutter build ios --release --no-codesign \
+              --obfuscate \
+              --split-debug-info=build/ios/symbols
+          fi
+
+      - name: Package unsigned IPA (for SideStore / AltStore / Sideloadly / 自签)
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          mkdir -p dist Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          find Payload -name '.DS_Store' -delete
+          zip -qry "dist/shuichi-${TAG}-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh "dist/shuichi-${TAG}-unsigned.ipa"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: dist/shuichi-*-unsigned.ipa
+          retention-days: 7
+
+  publish-release:
+    needs: [build-android, build-ios-ipa]
+    if: always() && needs.build-android.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: dist
+
+      - name: Download iOS IPA artifact (if succeeded)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: release-ios
+          path: dist
+
+      - name: Compute SHA-256 checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum shuichi-*.apk shuichi-*-unsigned.ipa 2>/dev/null > SHA256SUMS.txt || sha256sum shuichi-*.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.prep.outputs.tag }}
-          name: 水池 ${{ steps.prep.outputs.tag }}
+          tag_name: ${{ needs.build-android.outputs.tag }}
+          name: 水池 ${{ needs.build-android.outputs.tag }}
           body_path: dist/RELEASE_NOTES.md
           generate_release_notes: false
+          fail_on_unmatched_files: false
           files: |
-            dist/shuichi-${{ steps.prep.outputs.tag }}.apk
+            dist/shuichi-*.apk
+            dist/shuichi-*-unsigned.ipa
             dist/SHA256SUMS.txt

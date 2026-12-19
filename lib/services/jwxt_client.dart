@@ -178,6 +178,11 @@ class JwxtClient {
 
   DiscoveredEndpoints _endpoints = const DiscoveredEndpoints();
 
+  ({String college, String major, String className, String gradeYear})?
+      _lastGradesProfileMeta;
+  ({String college, String major, String className, String gradeYear})?
+      get lastGradesProfileMeta => _lastGradesProfileMeta;
+
   /// Session-scoped discovery cache for Zhengfang Tier-1 venue timetable APIs so
   /// classroom detail loads never waste 3–4 sequential 404 roundtrips per tap.
   String? _verifiedVenueSchedulePath;
@@ -1429,6 +1434,13 @@ class JwxtClient {
           _checkResponseAuth(res);
           final body = res.data ?? '';
           final map = _decodeJsonMap(body);
+          final meta = JwxtParser.extractProfileMetaFromGradesJson(map);
+          if (meta.college.isNotEmpty ||
+              meta.major.isNotEmpty ||
+              meta.className.isNotEmpty ||
+              meta.gradeYear.isNotEmpty) {
+            _lastGradesProfileMeta = meta;
+          }
           final list = JwxtParser.parseGradesJson(map);
           _log('GRADES', '成绩同步完成: 共 ${list.length} 门课程');
           return list;

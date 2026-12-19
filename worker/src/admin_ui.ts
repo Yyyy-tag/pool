@@ -769,8 +769,9 @@ export function renderAdminHtml(repo: string): string {
           (r.grade_year ? ' <span class="pill pill-blue">' + esc(r.grade_year) + '</span>' : '') +
           (r.major ? ' <span class="pill pill-ok">' + esc(r.major) + '</span>' : '') +
           (r.class_name ? ' <span class="pill pill-gray">' + esc(r.class_name) + '</span>' : '');
+        const platLabel = r.platform === 'ios' ? 'iOS' : (r.platform === 'android' ? 'Android' : (r.platform || 'other'));
         return '<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
-          '<div><code>' + esc(shortId) + '</code> <span class="pill pill-blue">v' + esc(r.last_version) + '</span> <span class="pill pill-gray">' + esc(r.platform) + '</span>' + cohortTags +
+          '<div><code>' + esc(shortId) + '</code> <span class="pill pill-blue">v' + esc(r.last_version) + '</span> <span class="pill pill-gray">' + esc(platLabel) + '</span>' + cohortTags +
           '<div class="muted" style="margin-top:3px">首次 v' + esc(r.first_version) + ' · 最近活跃 ' + esc(lastSeen) + ' UTC · 上报 ' + esc(r.total_pings) + ' 次</div></div>' +
           '<button class="btn-ghost btn-sm" onclick="deleteDevice(\\'' + esc(r.install_id) + '\\')">清理</button>' +
         '</div>';
@@ -788,10 +789,12 @@ export function renderAdminHtml(repo: string): string {
     function renderBars(elId, rows, key) {
       const el = document.getElementById(elId);
       if (!rows.length) { el.innerHTML = '<div class="muted">暂无数据</div>'; return; }
-      const total = rows.reduce((a, b) => a + (b.count || 0), 0) || 1;
+      const total = rows.reduce((a, b) => a + (b.count || 0), 0);
       el.innerHTML = rows.map(r => {
-        const pct = Math.round(((r.count || 0) / total) * 100);
-        return '<div class="bar-item"><div class="bar-head"><span>' + esc(r[key] || 'unknown') + '</span><span>' + esc(r.count) + ' (' + pct + '%)</span></div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></div>';
+        const cnt = Number(r.count || 0);
+        const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
+        const fillClass = cnt === 0 ? 'bar-fill bar-fill-muted' : 'bar-fill';
+        return '<div class="bar-item"><div class="bar-head"><span>' + esc(r[key] || 'unknown') + '</span><span>' + esc(cnt) + ' (' + pct + '%)</span></div><div class="bar-track"><div class="' + fillClass + '" style="width:' + pct + '%"></div></div></div>';
       }).join('');
     }
 

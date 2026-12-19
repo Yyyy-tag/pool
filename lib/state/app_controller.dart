@@ -488,13 +488,56 @@ class AppController extends ChangeNotifier {
     unawaited(_runBackgroundHubTasks());
   }
 
+  static String _inferMajorFallbackFromClass(String rawClassName) {
+    final s = rawClassName.trim();
+    if (s.isEmpty) return '';
+    // e.g. "土木工程2401班" -> "土木工程", "水利水电23-2" -> "水利水电"
+    final stripped = s
+        .replaceFirst(RegExp(r'(?:20)?\d{2,4}(?:[-_.]?\d{1,3})?班?$'), '')
+        .replaceFirst(RegExp(r'[-_\s·]+$'), '')
+        .trim();
+    if (stripped.length >= 2 && RegExp(r'[\u4e00-\u9fa5]').hasMatch(stripped)) {
+      return stripped;
+    }
+    return '';
+  }
+
+  Future<bool> _sendHubPingWithDemographics() {
+    if (_disposed || _isDemoMode) return Future.value(false);
+    final prof = _profile;
+    final year = enrollmentYear;
+    final gradeYear = year != null
+        ? '$year级'
+        : (prof?.gradeYear.trim().isNotEmpty == true
+            ? prof!.gradeYear.trim()
+            : (_timetable?.gradeYear.trim() ?? ''));
+    final college = prof?.college.trim().isNotEmpty == true
+        ? prof!.college.trim()
+        : (_timetable?.college.trim() ?? '');
+    final className = prof?.className.trim().isNotEmpty == true
+        ? prof!.className.trim()
+        : (_timetable?.className.trim() ?? '');
+    final rawMajor = prof?.major.trim().isNotEmpty == true
+        ? prof!.major.trim()
+        : (_timetable?.major.trim() ?? '');
+    final major = rawMajor.isNotEmpty
+        ? rawMajor
+        : _inferMajorFallbackFromClass(className);
+    return hubService.sendDailyPingIfNeeded(
+      gradeYear: gradeYear,
+      college: college,
+      major: major,
+      className: className,
+    );
+  }
+
   Future<void> _runBackgroundHubTasks({bool force = false}) async {
     if ((!force && _hubBackgroundStarted) || _disposed || _isDemoMode) return;
     _hubBackgroundStarted = true;
     await Future<void>.delayed(Duration(milliseconds: force ? 300 : 1200));
     if (_disposed || _isDemoMode) return;
     unawaited(AppUpdateService().cleanupOutdatedApks());
-    unawaited(hubService.sendDailyPingIfNeeded());
+    unawaited(_sendHubPingWithDemographics());
     await checkForUpdates(silent: true);
   }
 
@@ -508,7 +551,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _lastHubRefreshAt = now;
-    unawaited(hubService.sendDailyPingIfNeeded());
+    unawaited(_sendHubPingWithDemographics());
     await checkForUpdates(silent: true);
   }
 
@@ -865,16 +908,30 @@ class AppController extends ChangeNotifier {
   Future<void> _syncTimetableInternal(AcademicTerm term) async {
     final data = await client.fetchTimetable(xnm: term.xnm, xqm: term.xqm);
     _timetable = data;
-    if (data.studentName.isNotEmpty) {
+    final hasProfileMeta = data.studentId.isNotEmpty ||
+        data.studentName.isNotEmpty ||
+        data.className.isNotEmpty ||
+        data.college.isNotEmpty ||
+        data.major.isNotEmpty ||
+        data.gradeYear.isNotEmpty;
+    if (hasProfileMeta) {
+      String pick(String incoming, String? existing) =>
+          incoming.trim().isNotEmpty ? incoming.trim() : (existing ?? '');
       _profile = StudentProfile(
-        studentId: _profile?.studentId ?? _savedCredentials?.studentId ?? '',
-        name: data.studentName,
-        className: data.className,
-        college: _profile?.college ?? '',
-        major: _profile?.major ?? '',
-        gradeYear: _profile?.gradeYear ?? '',
+        studentId: pick(
+          data.studentId,
+          _profile?.studentId.isNotEmpty == true
+              ? _profile!.studentId
+              : (_savedCredentials?.studentId ?? ''),
+        ),
+        name: pick(data.studentName, _profile?.name),
+        className: pick(data.className, _profile?.className),
+        college: pick(data.college, _profile?.college),
+        major: pick(data.major, _profile?.major),
+        gradeYear: pick(data.gradeYear, _profile?.gradeYear),
       );
       await cache.saveProfile(_profile!);
+      unawaited(_sendHubPingWithDemographics());
     }
     await cache.saveTimetable(data);
   }
@@ -903,6 +960,32 @@ class AppController extends ChangeNotifier {
     );
     _grades = list;
     await cache.saveGrades(term.xnm, term.xqm, list);
+    final meta = client.lastGradesProfileMeta;
+    if (meta != null && _profile != null) {
+      final p = _profile!;
+      final nextCollege =
+          p.college.trim().isNotEmpty ? p.college : meta.college;
+      final nextMajor = p.major.trim().isNotEmpty ? p.major : meta.major;
+      final nextClass =
+          p.className.trim().isNotEmpty ? p.className : meta.className;
+      final nextGrade =
+          p.gradeYear.trim().isNotEmpty ? p.gradeYear : meta.gradeYear;
+      if (nextCollege != p.college ||
+          nextMajor != p.major ||
+          nextClass != p.className ||
+          nextGrade != p.gradeYear) {
+        _profile = StudentProfile(
+          studentId: p.studentId,
+          name: p.name,
+          college: nextCollege,
+          major: nextMajor,
+          className: nextClass,
+          gradeYear: nextGrade,
+        );
+        await cache.saveProfile(_profile!);
+        unawaited(_sendHubPingWithDemographics());
+      }
+    }
   }
 
   Future<void> _syncRoomFiltersInternal({bool allowAutoRelogin = true}) async {

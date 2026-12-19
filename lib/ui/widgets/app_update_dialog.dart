@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +55,16 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
       _service.supportsInAppInstall && _routes.isNotEmpty;
 
   String get _browserFallbackUrl {
+    if (!_service.supportsInAppInstall) {
+      final pref = widget.release.preferredDownloadUrl;
+      if (pref.isNotEmpty && !AppUpdateService.isDirectApkUrl(pref)) {
+        return pref;
+      }
+      if (widget.release.htmlUrl.trim().isNotEmpty) {
+        return widget.release.htmlUrl.trim();
+      }
+      return JwxtConstants.releasesUrl;
+    }
     if (widget.release.preferredDownloadUrl.isNotEmpty) {
       return widget.release.preferredDownloadUrl;
     }
@@ -382,7 +393,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
               ),
             FilledButton(
               onPressed: _openInBrowser,
-              child: const Text('前往下载'),
+              child: Text(Platform.isIOS ? '前往下载 IPA' : '前往下载'),
             ),
           ];
         }

@@ -220,9 +220,11 @@ class LocalCacheService {
     final existing = await loadAllRoomsCatalog();
     final map = <String, EmptyRoomItem>{};
     for (final r in existing) {
+      if (r.isExcludedClassroom) continue;
       map['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
     }
     for (final r in incoming) {
+      if (r.isExcludedClassroom) continue;
       map['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
     }
     final merged = map.values.toList();
@@ -256,6 +258,7 @@ class LocalCacheService {
           final rooms = (map['rooms'] as List? ?? const [])
               .map((e) =>
                   EmptyRoomItem.fromJson(Map<String, dynamic>.from(e as Map)))
+              .where((r) => !r.isExcludedClassroom)
               .toList();
           _catalogMemCache = rooms;
           return rooms;
@@ -270,6 +273,7 @@ class LocalCacheService {
       final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
       final rooms = (map['rooms'] as List? ?? const [])
           .map((e) => EmptyRoomItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .where((r) => !r.isExcludedClassroom)
           .toList();
       _catalogMemCache = rooms;
       return rooms;
@@ -331,6 +335,7 @@ class LocalCacheService {
           final rooms = (map['rooms'] as List? ?? const [])
               .map((e) =>
                   EmptyRoomItem.fromJson(Map<String, dynamic>.from(e as Map)))
+              .where((r) => !r.isExcludedClassroom)
               .toList();
           _roomsMemCache[effectiveKey] =
               CachedEmptyRooms(rooms: rooms, cachedAt: cachedAt);
@@ -347,7 +352,8 @@ class LocalCacheService {
     String queryKey,
     List<EmptyRoomItem> rooms,
   ) async {
-    final entry = CachedEmptyRooms(rooms: rooms, cachedAt: DateTime.now());
+    final filtered = rooms.where((r) => !r.isExcludedClassroom).toList();
+    final entry = CachedEmptyRooms(rooms: filtered, cachedAt: DateTime.now());
     _roomsMemCache.remove(queryKey);
     _roomsMemCache[queryKey] = entry;
     while (_roomsMemCache.length > _maxRoomSnapshots) {
@@ -361,7 +367,7 @@ class LocalCacheService {
           jsonEncode({
             'queryKey': queryKey,
             'cachedAt': entry.cachedAt.toIso8601String(),
-            'rooms': rooms.map((e) => e.toJson()).toList(),
+            'rooms': filtered.map((e) => e.toJson()).toList(),
           }),
           flush: true,
         );
@@ -396,6 +402,7 @@ class LocalCacheService {
       }
       final rooms = (map['rooms'] as List? ?? const [])
           .map((e) => EmptyRoomItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .where((r) => !r.isExcludedClassroom)
           .toList();
       final res = CachedEmptyRooms(rooms: rooms, cachedAt: cachedAt);
       _roomsMemCache[queryKey] = res;

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/constants.dart';
+import '../../core/haptics.dart';
 import '../../models/hub_models.dart';
 import '../../services/app_update_service.dart';
 import '../../state/app_controller.dart';
@@ -511,11 +512,15 @@ class _HubFeedbackSheet extends StatefulWidget {
 }
 
 class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
+  static const String _saluteCatAsset = 'assets/easter_egg/salute_cat.webp';
+  static const String _thankYouQuote = '感谢反馈，水池会记住你的贡献';
+
   final _contentCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
   HubFeedbackCategory _category = HubFeedbackCategory.bug;
   bool _attachDiagnostics = true;
   bool _submitting = false;
+  bool _submitted = false;
   String? _contentError;
 
   @override
@@ -525,10 +530,18 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
     super.dispose();
   }
 
+  String _hintForCategory(HubFeedbackCategory cat) => switch (cat) {
+        HubFeedbackCategory.bug => '描述遇到的问题与操作步骤...',
+        HubFeedbackCategory.feature => '聊聊希望水池新增或改进的功能...',
+        HubFeedbackCategory.adapt => '说明教务或二课页面的显示异常...',
+        HubFeedbackCategory.other => '写下你的想法或建议...',
+      };
+
   Future<void> _submit() async {
-    if (_submitting) return;
+    if (_submitting || _submitted) return;
     final trimmed = _contentCtrl.text.trim();
     if (trimmed.length < 4) {
+      ShuichiHaptics.tick();
       setState(() => _contentError = '请至少输入 4 个字的反馈说明');
       ShuichiToast.show(
         context,
@@ -537,6 +550,9 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
       );
       return;
     }
+    ShuichiHaptics.tick();
+    ShuichiToast.dismiss();
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _contentError = null;
       _submitting = true;
@@ -551,14 +567,8 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
     setState(() => _submitting = false);
 
     if (res.ok) {
-      Navigator.of(context).pop();
-      if (widget.hostContext.mounted) {
-        ShuichiToast.show(
-          widget.hostContext,
-          res.message,
-          tone: ShuichiToastTone.success,
-        );
-      }
+      ShuichiHaptics.tick();
+      setState(() => _submitted = true);
     } else {
       final isNetErr = res.message.contains('网络');
       if (isNetErr && trimmed.isNotEmpty) {
@@ -595,29 +605,103 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildSuccessView(BuildContext context) {
+    return Padding(
+      key: const ValueKey('feedback_success_view'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 188,
+            height: 174,
+            child: Image.asset(
+              _saluteCatAsset,
+              key: const ValueKey('feedback_salute_cat_gif'),
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            _thankYouQuote,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 17.5,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF0F172A),
+              letterSpacing: -0.2,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 22),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: FilledButton(
+              onPressed: () {
+                ShuichiHaptics.tick();
+                Navigator.of(context).pop();
+              },
+              child: const Text(
+                '完成',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFormView(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(18, 2, 18, 16 + bottomInset),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '问题反馈与建议',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+    final charCount = _contentCtrl.text.trim().length;
+
+    return Padding(
+      key: const ValueKey('feedback_form_view'),
+      padding: EdgeInsets.fromLTRB(18, 2, 18, 16 + bottomInset),
+      child: SingleChildScrollView(
+        physics: const ClampingScrollPhysics(),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Clean header with icon badge + compact GitHub shortcut pill
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: primary.withValues(alpha: 0.11),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: 17,
+                    color: primary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    '问题反馈与建议',
+                    style: TextStyle(
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
                     ),
                   ),
-                  TextButton(
-                    onPressed: () {
+                ),
+                Material(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () {
+                      ShuichiHaptics.tick();
                       Navigator.of(context).pop();
                       if (widget.hostContext.mounted) {
                         _openUrlOrCopy(
@@ -626,82 +710,269 @@ class _HubFeedbackSheetState extends State<_HubFeedbackSheet> {
                         );
                       }
                     },
-                    child: const Text('GitHub Issues'),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5.5,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.open_in_new_rounded,
+                            size: 13,
+                            color: Color(0xFF475569),
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'GitHub',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // 4-column symmetrical category selector (zero orphan chips!)
+            Row(
+              children: [
+                for (int i = 0; i < HubFeedbackCategory.values.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: _buildCategoryPill(
+                      HubFeedbackCategory.values[i],
+                      primary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Content input card with subtle inner char counter
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: _contentError != null
+                      ? Colors.red.shade400
+                      : const Color(0xFF0F172A).withValues(alpha: 0.08),
+                  width: _contentError != null ? 1.2 : 1.0,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _contentCtrl,
+                    minLines: 4,
+                    maxLines: 5,
+                    maxLength: 1000,
+                    onChanged: (_) {
+                      setState(() {
+                        if (_contentError != null &&
+                            _contentCtrl.text.trim().length >= 4) {
+                          _contentError = null;
+                        }
+                      });
+                    },
+                    style: const TextStyle(fontSize: 14.5, height: 1.45),
+                    decoration: InputDecoration(
+                      hintText: _hintForCategory(_category),
+                      hintStyle: const TextStyle(
+                        fontSize: 13.5,
+                        color: Colors.black38,
+                      ),
+                      counterText: '',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Row(
+                      children: [
+                        if (_contentError != null)
+                          Expanded(
+                            child: Text(
+                              _contentError!,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.red.shade600,
+                              ),
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        Text(
+                          '$charCount / 1000',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: charCount >= 4
+                                ? primary.withValues(alpha: 0.72)
+                                : Colors.black38,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: HubFeedbackCategory.values.map((cat) {
-                  return ChoiceChip(
-                    label: Text(cat.label),
-                    selected: _category == cat,
-                    onSelected: (_) => setState(() => _category = cat),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _contentCtrl,
-                maxLines: 4,
-                maxLength: 1000,
-                onChanged: (_) {
-                  if (_contentError != null &&
-                      _contentCtrl.text.trim().length >= 4) {
-                    setState(() => _contentError = null);
-                  }
-                },
-                decoration: InputDecoration(
-                  labelText: '反馈内容',
-                  alignLabelWithHint: true,
-                  errorText: _contentError,
+            ),
+            const SizedBox(height: 10),
+
+            // Optional contact field
+            TextField(
+              controller: _contactCtrl,
+              maxLength: 80,
+              style: const TextStyle(fontSize: 14),
+              decoration: InputDecoration(
+                hintText: '联系方式（选填）',
+                hintStyle: const TextStyle(fontSize: 13.5, color: Colors.black38),
+                prefixIcon: const Icon(
+                  Icons.alternate_email_rounded,
+                  size: 18,
+                  color: Colors.black45,
+                ),
+                counterText: '',
+                fillColor: Colors.white.withValues(alpha: 0.92),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
                 ),
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _contactCtrl,
-                maxLength: 80,
-                decoration: const InputDecoration(
-                  labelText: '联系方式（选填）',
-                  counterText: '',
+            ),
+            const SizedBox(height: 10),
+
+            // Diagnostics toggle tile inside clean Material surface
+            Material(
+              color: const Color(0xFFF6F8FB),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.05),
                 ),
               ),
-              const SizedBox(height: 6),
-              LiquidSwitchTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: _attachDiagnostics,
-                onChanged: (v) => setState(() => _attachDiagnostics = v),
-                title: const Text(
-                  '附带脱敏诊断日志',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                child: LiquidSwitchTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _attachDiagnostics,
+                  onChanged: (v) => setState(() => _attachDiagnostics = v),
+                  title: const Text(
+                    '附带脱敏诊断日志',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: FilledButton(
-                  onPressed: _submitting ? null : _submit,
-                  child: _submitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          '提交',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 14),
+
+            // Primary submit pill button
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                onPressed: _submitting ? null : _submit,
+                child: _submitting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
                         ),
-                ),
+                      )
+                    : const Text(
+                        '提交',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
               ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryPill(HubFeedbackCategory cat, Color primary) {
+    final selected = _category == cat;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () {
+          if (_category == cat) return;
+          ShuichiHaptics.tick();
+          setState(() => _category = cat);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected
+                ? primary.withValues(alpha: 0.13)
+                : const Color(0xFFF4F6FA),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? primary.withValues(alpha: 0.42)
+                  : const Color(0xFF0F172A).withValues(alpha: 0.06),
+              width: selected ? 1.15 : 0.9,
+            ),
           ),
+          child: Text(
+            cat.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              color: selected ? primary : const Color(0xFF334155),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: _submitted
+              ? _buildSuccessView(context)
+              : _buildFormView(context),
         ),
       ),
     );

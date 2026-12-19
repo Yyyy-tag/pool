@@ -152,7 +152,7 @@ class ScheduleConfig {
         ClassPeriodTime(2, '08:50', '09:35'),
         ClassPeriodTime(3, '09:50', '10:35'),
         ClassPeriodTime(4, '10:40', '11:25'),
-        ClassPeriodTime(5, '12:00', '12:45', customLabel: '午5'),
+        ClassPeriodTime(5, '11:30', '12:15'),
         ClassPeriodTime(6, '14:00', '14:45'),
         ClassPeriodTime(7, '14:50', '15:35'),
         ClassPeriodTime(8, '15:50', '16:35'),
@@ -166,7 +166,7 @@ class ScheduleConfig {
         ClassPeriodTime(2, '08:50', '09:35'),
         ClassPeriodTime(3, '09:50', '10:35'),
         ClassPeriodTime(4, '10:40', '11:25'),
-        ClassPeriodTime(5, '12:00', '12:45', customLabel: '午5'),
+        ClassPeriodTime(5, '11:30', '12:15'),
         ClassPeriodTime(6, '14:30', '15:15'),
         ClassPeriodTime(7, '15:20', '16:05'),
         ClassPeriodTime(8, '16:20', '17:05'),
@@ -322,7 +322,7 @@ class ScheduleConfig {
       mk(2, p2),
       mk(3, p3),
       mk(4, p4),
-      mk(5, p5, label: '午5'),
+      mk(5, p5),
       mk(6, p6),
       mk(7, p7),
       mk(8, p8),
@@ -474,9 +474,13 @@ class ScheduleConfig {
       activeId = migrated.id;
     }
 
-    final resolvedPeriods = list.length >= 11
-        ? list.take(11).toList()
-        : (season == ScheduleSeason.summer ? summerPeriods() : winterPeriods());
+    // Always resolve canonical built-in bell times for winter/summer so
+    // schedule corrections apply automatically on upgrade; preserve custom edits.
+    final resolvedPeriods = season == ScheduleSeason.winter
+        ? winterPeriods()
+        : (season == ScheduleSeason.summer
+            ? summerPeriods()
+            : (list.length >= 11 ? list.take(11).toList() : winterPeriods()));
 
     return ScheduleConfig(
       season: season,

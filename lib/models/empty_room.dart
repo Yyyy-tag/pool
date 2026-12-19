@@ -70,6 +70,49 @@ class EmptyRoomItem {
     this.department = '',
   });
 
+  static final RegExp _excludedCampusRe = RegExp(
+    r'(高新|沧州师院|师范学院|师院)',
+  );
+  static final RegExp _excludedRoomOrBuildingRe = RegExp(
+    r'(第?[7七]号?教学楼|[7七]号楼|[7七]教|沧州师院|师范学院|师院|网络学习|网络教室|网络教学|线上|在线学习|虚拟教室|校内普通教室|校内机房|校内教室|校内实验室|校外)',
+  );
+  static final RegExp _excludedBuilding7CodeRe = RegExp(
+    r'^(?:7[A-Za-z][-_\s]?\d{2,4}|7[-_\s][A-Za-z]?\d{2,4}|J7[-_\s]?\d{2,4})',
+    caseSensitive: false,
+  );
+  static final RegExp _excludedCampusPlaceholderRe = RegExp(
+    r'^校园(?:\d+|场地|区域)?$',
+  );
+
+  /// Returns `true` for virtual/placeholder entries (`网络学习`, `校内普通教室`,
+  /// `校内机房`, `校园`), external campuses (`沧州师院`), and `高新区` / `7号楼`
+  /// venues that should be excluded from empty-room lists and search.
+  bool get isExcludedClassroom {
+    final c = campus.trim();
+    final b = building.trim();
+    final n = roomName.trim();
+    final code = roomCode.trim();
+    final t = roomType.trim();
+
+    if (_excludedCampusRe.hasMatch(c)) return true;
+    if (_excludedRoomOrBuildingRe.hasMatch(b) ||
+        _excludedRoomOrBuildingRe.hasMatch(n) ||
+        _excludedRoomOrBuildingRe.hasMatch(code) ||
+        _excludedRoomOrBuildingRe.hasMatch(t)) {
+      return true;
+    }
+    if (_excludedBuilding7CodeRe.hasMatch(n) ||
+        _excludedBuilding7CodeRe.hasMatch(code)) {
+      return true;
+    }
+    if (b == '校园' ||
+        n == '校园' ||
+        _excludedCampusPlaceholderRe.hasMatch(n)) {
+      return true;
+    }
+    return false;
+  }
+
   /// Top-level building tab key: strictly '1', '2', '3', '4', or 'other'.
   String get buildingGroupKey {
     final b = building.trim();

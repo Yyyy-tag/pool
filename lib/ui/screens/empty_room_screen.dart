@@ -577,6 +577,7 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
   List<_RoomListEntry> _buildSectionEntries(List<EmptyRoomItem> rooms) {
     final byBuilding = <String, List<EmptyRoomItem>>{};
     for (final r in rooms) {
+      if (r.isExcludedClassroom) continue;
       byBuilding.putIfAbsent(r.buildingGroupKey, () => []).add(r);
     }
 
@@ -639,9 +640,11 @@ class _EmptyRoomScreenState extends State<EmptyRoomScreen>
 
     final combined = <String, EmptyRoomItem>{};
     for (final r in widget.controller.allRoomsCatalog) {
+      if (r.isExcludedClassroom) continue;
       combined['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
     }
     for (final r in currentFreeRooms) {
+      if (r.isExcludedClassroom) continue;
       combined['${r.roomId}|${r.roomCode}|${r.roomName}'] = r;
     }
     final fallback = _locatedRoomFallback;

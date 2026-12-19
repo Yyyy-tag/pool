@@ -89,16 +89,24 @@ class CourseItem {
 class TimetableData {
   final String xnm;
   final String xqm;
+  final String studentId;
   final String studentName;
   final String className;
+  final String college;
+  final String major;
+  final String gradeYear;
   final List<CourseItem> courses;
   final DateTime syncedAt;
 
   const TimetableData({
     required this.xnm,
     required this.xqm,
+    this.studentId = '',
     this.studentName = '',
     this.className = '',
+    this.college = '',
+    this.major = '',
+    this.gradeYear = '',
     required this.courses,
     required this.syncedAt,
   });
@@ -117,8 +125,12 @@ class TimetableData {
   Map<String, dynamic> toJson() => {
         'xnm': xnm,
         'xqm': xqm,
+        'studentId': studentId,
         'studentName': studentName,
         'className': className,
+        'college': college,
+        'major': major,
+        'gradeYear': gradeYear,
         'courses': courses.map((e) => e.toJson()).toList(),
         'syncedAt': syncedAt.toIso8601String(),
       };
@@ -126,8 +138,12 @@ class TimetableData {
   factory TimetableData.fromJson(Map<String, dynamic> json) => TimetableData(
         xnm: (json['xnm'] ?? '').toString(),
         xqm: (json['xqm'] ?? '').toString(),
+        studentId: (json['studentId'] ?? '').toString(),
         studentName: (json['studentName'] ?? '').toString(),
         className: (json['className'] ?? '').toString(),
+        college: (json['college'] ?? '').toString(),
+        major: (json['major'] ?? '').toString(),
+        gradeYear: (json['gradeYear'] ?? '').toString(),
         courses: (json['courses'] as List? ?? const [])
             .map((e) => CourseItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
